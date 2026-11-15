@@ -1,0 +1,237 @@
+import { Platform } from 'react-native';
+import { storage } from './storage';
+
+// Android emulator reaches the host machine at 10.0.2.2. On a real phone set EXPO_PUBLIC_API_URL
+// to your server (or your PC's LAN IP while developing).
+const DEFAULT_URL = Platform.OS === 'android' ? 'http://10.0.2.2:3000' : 'http://localhost:3000';
+export const API_URL = process.env.EXPO_PUBLIC_API_URL ?? DEFAULT_URL;
+
+export interface User {
+  id: string;
+  email: string;
+  name: string;
+  avatarUrl: string | null;
+  plan: string;
+}
+
+export interface Session {
+  user: User;
+  accessToken: string;
+  refreshToken: string;
+}
+
+export interface Household {
+  id: string;
+  name: string;
+  size: number;
+  role: string;
+  members: { id: string; name: string; avatarUrl: string | null }[];
+}
+
+export interface ListSummary {
+  id: string;
+  name: string;
+  householdId: string;
+  itemCount: number;
+  checkedCount: number;
+}
+
+export interface ListItem {
+  id: string;
+  name: string;
+  quantity: number;
+  checked: boolean;
+  product: { id: string; thumbnail: string | null; packaging: string | null; price: string | null } | null;
+}
+
+export interface ListDetail {
+  id: string;
+  name: string;
+  items: ListItem[];
+  estimatedTotal: string;
+}
+
+export interface ProductHit {
+  id: string;
+  storeId: string;
+  storeName: string;
+  name: string;
+  packaging: string | null;
+  thumbnail: string | null;
+  price: string | null;
+  /** Price before the offer / price drop; null when not discounted. */
+  regularPrice: string | null;
+  referencePrice: string | null;
+  referenceFormat: string | null;
+  /** Product type used to group results, e.g. "Leche y bebidas vegetales". */
+  category: string;
+  isFavorite: boolean;
+}
+
+export interface SearchPage {
+  items: ProductHit[];
+  nextOffset: number | null;
+}
+
+export interface CategoryNode {
+  name: string;
+  count: number;
+  subs: { name: string; count: number }[];
+}
+
+export interface Store {
+  id: string;
+  name: string;
+  productCount: number;
+}
+
+export class ApiError extends Error {
+  constructor(public code: string, public status: number) {
+    super(code);
+  }
+}
+
+const REFRESH_KEY = 'refreshToken';
+let accessToken: string | null = null;
+
+let onSessionExpired: (() => void) | null = null;
+export const setOnSessionExpired = (fn: (() => void) | null) => {
+  onSessionExpired = fn;
+};
+
+/**
+ * Outcome of resuming the saved session. "unreachable" (offline / server down) is NOT the same as
+ * "none": the saved session is kept and must never be treated as a logout (see machines/session.ts).
+ */
+export type RestoreResult = { kind: 'restored'; session: Session } | { kind: 'none' } | { kind: 'unreachable' };
+
+// Share one in-flight refresh between concurrent requests (refresh tokens are single-use).
+let refreshing: Promise<RestoreResult> | null = null;
+
+/**
+ * Authenticated request: on 401 it refreshes the session once and retries.
+ * Only a refresh the server rejects ends the session; a network failure just fails this request.
+ */
+async function authed<T>(path: string, init: RequestInit = {}): Promise<T> {
+  try {
+    return await request<T>(path, init, true);
+  } catch (e) {
+    if (!(e instanceof ApiError && e.status === 401)) throw e;
+    refreshing ??= api.restore().finally(() => {
+      refreshing = null;
+    });
+    const result = await refreshing;
+    if (result.kind === 'unreachable') throw new ApiError('network_error', 0);
+    if (result.kind === 'none') {
+      onSessionExpired?.();
+      throw e;
+    }
+    return request<T>(path, init, true);
+  }
+}
+
+const json = (body: unknown) => JSON.stringify(body);
+
+async function request<T>(path: string, init: RequestInit = {}, auth = false): Promise<T> {
+  // Only declare JSON when there is a body: an empty JSON body is rejected by the server.
+  const headers: Record<string, string> = init.body ? { 'content-type': 'application/json' } : {};
+  if (auth && accessToken) headers.authorization = `Bearer ${accessToken}`;
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}${path}`, { ...init, headers });
+  } catch {
+    throw new ApiError('network_error', 0);
+  }
+  if (res.status === 204) return undefined as T;
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError(body.error ?? 'unknown_error', res.status);
+  return body as T;
+}
+
+async function persist(session: Session): Promise<Session> {
+  accessToken = session.accessToken;
+  await storage.set(REFRESH_KEY, session.refreshToken);
+  return session;
+}
+
+export const api = {
+  register: (b: { email: string; password: string; name: string }) =>
+    request<Session>('/auth/register', { method: 'POST', body: JSON.stringify(b) }).then(persist),
+
+  login: (b: { email: string; password: string }) =>
+    request<Session>('/auth/login', { method: 'POST', body: JSON.stringify(b) }).then(persist),
+
+  google: (idToken: string) =>
+    request<Session>('/auth/google', { method: 'POST', body: JSON.stringify({ idToken }) }).then(persist),
+
+  /** Resumes the session from the stored refresh token. */
+  async restore(): Promise<RestoreResult> {
+    const refreshToken = await storage.get(REFRESH_KEY);
+    if (!refreshToken) return { kind: 'none' };
+    try {
+      const session = await request<Session>('/auth/refresh', {
+        method: 'POST',
+        body: JSON.stringify({ refreshToken }),
+      }).then(persist);
+      return { kind: 'restored', session };
+    } catch (e) {
+      // The server said no (expired, revoked, malformed): the session is over, drop the token.
+      // 408/429 are "try again later", like a network failure.
+      if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429) {
+        await storage.remove(REFRESH_KEY);
+        return { kind: 'none' };
+      }
+      // Network failure, 5xx, rate limit…: we just couldn't ask. Keep the token.
+      return { kind: 'unreachable' };
+    }
+  },
+
+  households: () => authed<Household[]>('/households'),
+  updateHousehold: (id: string, b: { name?: string; size?: number }) =>
+    authed<Household>(`/households/${id}`, { method: 'PATCH', body: json(b) }),
+  createInvite: (id: string) =>
+    authed<{ code: string; expiresAt: string }>(`/households/${id}/invites`, { method: 'POST' }),
+  joinHousehold: (code: string) => authed<Household>('/households/join', { method: 'POST', body: json({ code }) }),
+
+  lists: () => authed<ListSummary[]>('/lists'),
+  createList: (householdId: string, name: string) =>
+    authed<{ id: string }>('/lists', { method: 'POST', body: json({ householdId, name }) }),
+  list: (id: string) => authed<ListDetail>(`/lists/${id}`),
+  deleteList: (id: string) => authed<void>(`/lists/${id}`, { method: 'DELETE' }),
+  addItem: (listId: string, b: { productId?: string; name?: string; quantity?: number }) =>
+    authed<{ id: string }>(`/lists/${listId}/items`, { method: 'POST', body: json(b) }),
+  updateItem: (id: string, b: { checked?: boolean; quantity?: number }) =>
+    authed<unknown>(`/items/${id}`, { method: 'PATCH', body: json(b) }),
+  deleteItem: (id: string) => authed<void>(`/items/${id}`, { method: 'DELETE' }),
+  clearChecked: (listId: string) => authed<void>(`/lists/${listId}/checked`, { method: 'DELETE' }),
+  uncheckAll: (listId: string) => authed<{ restored: number }>(`/lists/${listId}/uncheck-all`, { method: 'POST' }),
+  stores: () => authed<Store[]>('/stores'),
+  categories: (stores: string[], diet?: 'vegetarian' | 'vegan') => {
+    const qs = new URLSearchParams();
+    if (stores.length) qs.set('stores', stores.join(','));
+    if (diet) qs.set('diet', diet);
+    return authed<CategoryNode[]>(`/categories?${qs}`);
+  },
+  searchProducts: (p: { q: string; stores: string[]; offset: number; limit?: number; favorites?: boolean; offers?: boolean; cat1?: string; cat2?: string; diet?: 'vegetarian' | 'vegan' }) => {
+    const qs = new URLSearchParams({ q: p.q, offset: String(p.offset), limit: String(p.limit ?? 30) });
+    if (p.stores.length) qs.set('stores', p.stores.join(','));
+    if (p.favorites) qs.set('favorites', '1');
+    if (p.offers) qs.set('offers', '1');
+    if (p.diet) qs.set('diet', p.diet);
+    if (p.cat1) qs.set('cat1', p.cat1);
+    if (p.cat2) qs.set('cat2', p.cat2);
+    return authed<SearchPage>(`/products/search?${qs}`);
+  },
+  favoriteIds: () => authed<string[]>('/favorites/ids'),
+  addFavorite: (productId: string) => authed<void>(`/favorites/${productId}`, { method: 'PUT' }),
+  removeFavorite: (productId: string) => authed<void>(`/favorites/${productId}`, { method: 'DELETE' }),
+
+  async logout(): Promise<void> {
+    const refreshToken = await storage.get(REFRESH_KEY);
+    accessToken = null;
+    await storage.remove(REFRESH_KEY);
+    if (refreshToken) {
+      await request('/auth/logout', { method: 'POST', body: JSON.stringify({ refreshToken }) }).catch(() => {});
+    }
+  },
+};

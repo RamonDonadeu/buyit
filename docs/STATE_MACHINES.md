@@ -1,0 +1,66 @@
+# State machines
+
+Every piece of state with more than two meaningful phases is modelled explicitly: a discriminated
+union of states, a pure transition function, and tests. Rules:
+
+- **No boolean soup.** If two flags (`loading`, `error`, `null` meaning "not loaded" *and* "failed")
+  describe one thing, they become one union. Impossible combinations must be unrepresentable.
+- **Failure is a state, not an empty value.** "No results", "no more pages" and "the request failed"
+  are different states with different UI (the last one always offers *Reintentar*).
+- **Offline is not logged out.** Network failures never end a session or wipe local data.
+- **Stale responses are dropped.** Async machines tag each request with a `requestId`; a response for
+  an older request is ignored, so slow answers can't overwrite newer ones.
+- **Pure first.** Transition functions live in `apps/mobile/src/lib/machines/*.ts` (no React, no
+  React Native) and are unit-tested with `npm test -w apps/mobile`. Hooks/components only dispatch.
+
+## App (apps/mobile)
+
+| Machine | States | Code | Tests |
+|---|---|---|---|
+| Session | `restoring` → `signedIn` / `signedOut` / `unreachable` | `lib/machines/session.ts`, used by `lib/auth.tsx`, `ui/offline-screen.tsx` | `session.test.ts` |
+| Paged product list | `loadingFirst`, `ready`, `loadingMore`, `exhausted`, `failed(first\|more)` | `lib/machines/paged-list.ts`, used by `ui/product-feed.tsx` (Buscar, Ofertas, Categorías) | `paged-list.test.ts` |
+| Resource (one request) | `loading`, `ready`, `reloading`, `failed` | `lib/machines/resource.ts` + `lib/use-resource.ts`, used by the Categorías screens | `resource.test.ts` |
+| Lists load | `loading` → `ready` / `failed` (a later poll failure keeps `ready`) | `ListsStatus` in `lib/list-store.tsx`, used by `app/(tabs)/index.tsx` | — |
+| Lista dialog | `none` / `deleteList` / `bulk(restore\|clear)` (one at a time) | `ListDialog` in `app/(tabs)/index.tsx` | — |
+
+### Session
+```
+restoring ──RESTORED──▶ signedIn ──SIGNED_OUT / EXPIRED──▶ signedOut ──SIGNED_IN──▶ signedIn
+    │  └──NO_SESSION──────────────────────────────────────▶ signedOut
+    └──UNREACHABLE──▶ unreachable ──RETRY──▶ restoring
+                          └──SIGNED_OUT──▶ signedOut        ("Entrar con otra cuenta")
+```
+`api.restore()` returns `{kind: 'restored' | 'none' | 'unreachable'}`. Only a 4xx from
+`/auth/refresh` (other than 408/429) means "none" and deletes the saved token; network errors, 5xx,
+408 and 429 mean "unreachable" and keep it. Mid-session, `authed()` refreshes on a 401 and only
+dispatches `EXPIRED` when the server rejects the refresh.
+
+### Paged list
+```
+loadingFirst ──PAGE──▶ ready ⇄ loadingMore      ready ──(no next page)──▶ exhausted
+     └──FAIL──▶ failed(first) ──RETRY──▶ loadingFirst
+loadingMore ──FAIL──▶ failed(more) ──RETRY──▶ loadingMore   (loaded items stay on screen)
+any ──RESET──▶ loadingFirst   (previous results stay visible until the new first page arrives)
+```
+
+## API (apps/api)
+
+| Machine | States | Code | Tests |
+|---|---|---|---|
+| Catalog refresh run | `running` → `succeeded` / `partial` / `failed` / `interrupted` | `ingest_runs` table, `src/ingest/run.ts`; `GET /ingest/runs` | `src/ingest/run.integration.test.ts` |
+| Scheduler | idle ⇄ running; a tick while running is skipped (`protect`) | `src/ingest/schedule.ts` | `schedule.test.ts` |
+| Refresh token | active → revoked (rotation / logout) or expired | `refresh_tokens` (`revoked_at`, `expires_at`), `src/auth/service.ts` | `lists.integration.test.ts` |
+| Household invite | valid → expired (7 days) | `household_invites.expires_at` | `lists.integration.test.ts` |
+| List item | to buy ⇄ in cart (`checked`) → removed | `list_items.checked` | `lists.integration.test.ts` |
+
+`succeeded` = every store refreshed; `partial` = some failed (`results[].error` says why);
+`failed` = none did, or the run crashed. On startup the API closes its own scheduled runs left
+`running` as `interrupted` (manual CLI runs only after 6 h, since they live in another process).
+
+## Deliberately not machines
+
+Two-state UI flags that can't contradict anything else stay as plain `useState`: the confirm
+dialog's `busy` / "no volver a mostrar", the login form's `busy` / `error`, the toast, the swipe
+gesture and the quantity stepper animation. The optimistic sync queue in `lib/list-store.tsx`
+(`pending` / `seq` / `realIds`) is an ordering mechanism rather than user-visible phases; it is
+documented in place.

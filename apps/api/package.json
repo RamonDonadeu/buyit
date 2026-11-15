@@ -1,0 +1,37 @@
+{
+  "name": "@listacompra/api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch --env-file=.env src/index.ts",
+    "start": "node --env-file=.env dist/index.js",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "tsx --env-file=.env src/db/migrate.ts",
+    "ingest:mercadona": "tsx --env-file=.env src/ingest/cli.ts mercadona",
+    "ingest:consum": "tsx --env-file=.env src/ingest/cli.ts consum",
+    "ingest:all": "tsx --env-file=.env src/ingest/cli.ts all",
+    "categories:refresh": "tsx --env-file=.env src/ingest/categories-cli.ts"
+  },
+  "dependencies": {
+    "@fastify/cors": "^11.4.1",
+    "@fastify/rate-limit": "^11.2.2",
+    "@node-rs/argon2": "^2.2.2",
+    "croner": "^11.0.0",
+    "drizzle-orm": "^0.45.4",
+    "fastify": "^5.12.8",
+    "google-auth-library": "^11.3.3",
+    "jose": "^6.2.15",
+    "postgres": "^4.1.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "drizzle-kit": "^0.31.11",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.0"
+  }
+}

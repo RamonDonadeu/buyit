@@ -1,0 +1,43 @@
+import { describe, expect, it } from 'vitest';
+import { initialSession, restoreEvent, sessionReducer, type SessionEvent, type SessionState } from './session';
+
+const user = { id: 'u1', email: 'a@b.c', name: 'Ana', avatarUrl: null, plan: 'free' };
+const run = (events: SessionEvent[], from: SessionState = initialSession) => events.reduce(sessionReducer, from);
+
+describe('session machine', () => {
+  it('restores a saved session', () => {
+    expect(run([restoreEvent({ kind: 'restored', user })])).toEqual({ status: 'signedIn', user });
+  });
+
+  it('goes to login when there is no saved session', () => {
+    expect(run([restoreEvent({ kind: 'none' })])).toEqual({ status: 'signedOut' });
+  });
+
+  it('never treats "offline" as "logged out": it waits for a retry', () => {
+    const offline = run([restoreEvent({ kind: 'unreachable' })]);
+    expect(offline).toEqual({ status: 'unreachable' });
+    expect(run([{ type: 'RETRY' }, { type: 'RESTORED', user }], offline)).toEqual({ status: 'signedIn', user });
+  });
+
+  it('lets the user leave the offline screen to use another account', () => {
+    expect(run([{ type: 'UNREACHABLE' }, { type: 'SIGNED_OUT' }])).toEqual({ status: 'signedOut' });
+  });
+
+  it('signs in, signs out and expires', () => {
+    const signedIn = run([{ type: 'NO_SESSION' }, { type: 'SIGNED_IN', user }]);
+    expect(signedIn).toEqual({ status: 'signedIn', user });
+    expect(sessionReducer(signedIn, { type: 'EXPIRED' })).toEqual({ status: 'signedOut' });
+    expect(sessionReducer(signedIn, { type: 'SIGNED_OUT' })).toEqual({ status: 'signedOut' });
+  });
+
+  it('ignores events that do not apply to the current state', () => {
+    const signedIn: SessionState = { status: 'signedIn', user };
+    expect(sessionReducer(signedIn, { type: 'RESTORED', user })).toBe(signedIn);
+    expect(sessionReducer(signedIn, { type: 'UNREACHABLE' })).toBe(signedIn);
+    expect(sessionReducer(signedIn, { type: 'RETRY' })).toBe(signedIn);
+    const signedOut: SessionState = { status: 'signedOut' };
+    expect(sessionReducer(signedOut, { type: 'EXPIRED' })).toBe(signedOut);
+    // A login can't race the initial restore.
+    expect(sessionReducer(initialSession, { type: 'SIGNED_IN', user })).toBe(initialSession);
+  });
+});
