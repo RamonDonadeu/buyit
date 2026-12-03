@@ -25,8 +25,8 @@ browser ──HTTPS──> Traefik (Dokploy, Let's Encrypt) ──> web:80 (ngin
   `dokploy-network` can hold other stacks' containers called `api`, `backend`, and so on.
 - Traefik strips client-sent `X-Forwarded-*` headers, so nginx takes the client IP from
   `X-Forwarded-For` (trusting only private ranges) and sends the API a single-hop
-  `X-Forwarded-For`/`X-Real-IP` plus `X-Forwarded-Proto`/`X-Forwarded-Host`. The API only has to
-  trust its direct peer (nginx).
+  `X-Forwarded-For`/`X-Real-IP` plus `X-Forwarded-Proto`/`X-Forwarded-Host`. The API runs with
+  `TRUST_PROXY=1`, so rate limits key on the real client IP.
 - Caching: `index.html`, the service worker and the web manifest are `no-cache`; content-hashed
   files under `/_expo/` and `/assets/` are cached for a year (`immutable`); API responses are
   `no-store`.
@@ -43,14 +43,14 @@ Dokploy writes these to `.env` next to the compose file; never commit real value
 | `GOOGLE_CLIENT_IDS` | no | OAuth client IDs accepted by the API; empty disables Google sign-in. |
 | `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` | no | Baked into the web build; needs a redeploy to change. |
 | `INGEST_CRON`, `INGEST_TZ`, `MERCADONA_WAREHOUSE` | no | Defaults: `0 6 * * *`, `Europe/Madrid`, `mad1`. |
+| `LOG_LEVEL` | no | `debug`, `info` (default), `warn` or `error`. |
 
-Any new API variable (for example a trusted-proxy setting) must also be listed under
-`services.api.environment` in `docker-compose.prod.yml`, since only listed variables reach the
-container.
+`TRUST_PROXY` is fixed to `1` in `docker-compose.prod.yml` (nginx is the only proxy the API
+sees). Only variables listed under `services.api.environment` reach the API container.
 
 ## Dokploy service settings
 
-- Source: GitHub provider, repository `RamonDonadeu/listacompra`, branch `main`.
+- Source: GitHub provider, repository `RamonDonadeu/buyit`, branch `main`.
 - Compose path: `./docker-compose.prod.yml`, type `docker-compose`.
 - Domain: `buyit.radoca.xyz`, service `web`, port `80`, path `/`, HTTPS with Let's Encrypt.
 - Auto deploy: off until the first deployment is healthy, then optional.
@@ -59,7 +59,7 @@ container.
 
 1. DNS: create an `A` record `buyit.radoca.xyz → 85.31.239.72` at the DNS host of `radoca.xyz`
    and wait until it resolves (Let's Encrypt validates over HTTP).
-2. Push the repository to GitHub as `RamonDonadeu/listacompra` and grant the Dokploy GitHub app
+2. Push the repository to GitHub as `RamonDonadeu/buyit` and grant the Dokploy GitHub app
    access to it (GitHub → Settings → Applications → the Dokploy app → Repository access).
 3. In Dokploy, check the compose service's provider settings (repository, branch, compose path).
 4. Deploy. The first start runs migrations and then the initial catalog ingest (several minutes);

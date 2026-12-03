@@ -30,6 +30,9 @@ services:
       INGEST_CRON: ${INGEST_CRON:-0 6 * * *}
       INGEST_TZ: ${INGEST_TZ:-Europe/Madrid}
       MERCADONA_WAREHOUSE: ${MERCADONA_WAREHOUSE:-mad1}
+      # nginx is the only proxy the API sees: it forwards a single-hop X-Forwarded-For.
+      TRUST_PROXY: "1"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
     depends_on:
       db:
         condition: service_healthy
