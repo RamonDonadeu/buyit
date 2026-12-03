@@ -22,6 +22,8 @@ union of states, a pure transition function, and tests. Rules:
 | Resource (one request) | `loading`, `ready`, `reloading`, `failed` | `lib/machines/resource.ts` + `lib/use-resource.ts`, used by the Categorías screens | `resource.test.ts` |
 | Lists load | `loading` → `ready` / `failed` (a later poll failure keeps `ready`) | `ListsStatus` in `lib/list-store.tsx`, used by `app/(tabs)/index.tsx` | — |
 | Lista dialog | `none` / `deleteList` / `bulk(restore\|clear)` (one at a time) | `ListDialog` in `app/(tabs)/index.tsx` | — |
+| Web app install | `unsupported`, `waiting` → `available` → `prompting` → `installed`; `iosManual` | `lib/machines/pwa.ts`, used by `lib/pwa.tsx`, `ui/pwa-banner.tsx` | `pwa.test.ts` |
+| Web app update | `current` → `available` → `applying` (reload) | same | `pwa.test.ts` |
 
 ### Session
 ```
@@ -42,6 +44,18 @@ loadingFirst ──PAGE──▶ ready ⇄ loadingMore      ready ──(no next
 loadingMore ──FAIL──▶ failed(more) ──RETRY──▶ loadingMore   (loaded items stay on screen)
 any ──RESET──▶ loadingFirst   (previous results stay visible until the new first page arrives)
 ```
+
+### Web app (PWA)
+```
+waiting ──PROMPT_READY──▶ available ──PROMPT──▶ prompting ──ACCEPTED──▶ installed
+   ▲                                                └──REJECTED──▶ waiting   (a prompt is single-use)
+iosManual: no prompt API, the UI shows "Añadir a pantalla de inicio" instructions
+current ──UPDATE_READY──▶ available ──APPLY──▶ applying
+```
+The service worker only caches the app shell (never `/api`), so offline the app opens and the
+session machine goes to `unreachable` as usual: offline still never logs the user out. A new
+deploy waits until the user taps *Actualizar*; then every open tab reloads on the new version.
+Hiding the install hint is a plain per-device flag, not a state.
 
 ## API (apps/api)
 

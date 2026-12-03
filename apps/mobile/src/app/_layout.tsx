@@ -11,8 +11,10 @@ import { useEffect, useRef } from 'react';
 import { AuthProvider, useAuth } from '@/lib/auth';
 import { FavoritesProvider } from '@/lib/favorites';
 import { ListStoreProvider } from '@/lib/list-store';
+import { PwaProvider } from '@/lib/pwa';
 import { SettingsProvider } from '@/lib/settings';
 import { OfflineScreen } from '@/ui/offline-screen';
+import { PwaBanner } from '@/ui/pwa-banner';
 import { colors } from '@/ui/theme';
 import { ToastProvider } from '@/ui/toast';
 
@@ -62,12 +64,15 @@ function Routes() {
 
 export default function RootLayout() {
   return (
-    <AuthProvider>
-      <SettingsProvider>
-        <ToastProvider>
-          <Routes />
-        </ToastProvider>
-      </SettingsProvider>
-    </AuthProvider>
+    <PwaProvider>
+      <AuthProvider>
+        <SettingsProvider>
+          <ToastProvider>
+            <Routes />
+            <PwaBanner />
+          </ToastProvider>
+        </SettingsProvider>
+      </AuthProvider>
+    </PwaProvider>
   );
 }

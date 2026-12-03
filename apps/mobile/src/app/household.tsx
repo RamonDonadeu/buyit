@@ -7,6 +7,7 @@ import { useSettings } from '@/lib/settings';
 import { usePolling } from '@/lib/use-polling';
 import { AppHeader } from '@/ui/app-header';
 import { DIET_LABEL } from '@/ui/diet-chip';
+import { InstallCard } from '@/ui/pwa-banner';
 import { tap } from '@/ui/qty-stepper';
 import { Txt } from '@/ui/text';
 import { colors, fonts, radius, shadow } from '@/ui/theme';
@@ -171,6 +172,8 @@ export default function HouseholdScreen() {
             Se guardan en este dispositivo.
           </Txt>
         </View>
+
+        <InstallCard />
 
         <Pressable style={styles.logout} onPress={signOut}>
           <Ionicons name="log-out-outline" size={18} color={colors.danger} />
