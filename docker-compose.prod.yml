@@ -26,7 +26,7 @@ services:
       DATABASE_URL: postgres://cesta:${POSTGRES_PASSWORD}@db:5432/cesta
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
       GOOGLE_CLIENT_IDS: ${GOOGLE_CLIENT_IDS:-}
-      CORS_ORIGINS: ${CORS_ORIGINS:-https://bagit.radoca.xyz}
+      CORS_ORIGINS: ${CORS_ORIGINS:-https://buyit.radoca.xyz}
       INGEST_CRON: ${INGEST_CRON:-0 6 * * *}
       INGEST_TZ: ${INGEST_TZ:-Europe/Madrid}
       MERCADONA_WAREHOUSE: ${MERCADONA_WAREHOUSE:-mad1}

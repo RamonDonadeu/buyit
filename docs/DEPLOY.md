@@ -1,6 +1,6 @@
 # Deploying to Dokploy
 
-Production runs at **https://bagit.radoca.xyz** as a Dokploy *Compose* service
+Production runs at **https://buyit.radoca.xyz** as a Dokploy *Compose* service
 (project **Cesta**, environment `production`) built from `docker-compose.prod.yml`.
 
 ## Stack
@@ -39,7 +39,7 @@ Dokploy writes these to `.env` next to the compose file; never commit real value
 |----------|----------|-------|
 | `POSTGRES_PASSWORD` | yes | Random, URL-safe (it is embedded in `DATABASE_URL`). Changing it later does not change the password of an existing volume. |
 | `JWT_SECRET` | yes | Long random string (at least 32 chars). |
-| `CORS_ORIGINS` | no | Defaults to `https://bagit.radoca.xyz`. |
+| `CORS_ORIGINS` | no | Defaults to `https://buyit.radoca.xyz`. |
 | `GOOGLE_CLIENT_IDS` | no | OAuth client IDs accepted by the API; empty disables Google sign-in. |
 | `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` | no | Baked into the web build; needs a redeploy to change. |
 | `INGEST_CRON`, `INGEST_TZ`, `MERCADONA_WAREHOUSE` | no | Defaults: `0 6 * * *`, `Europe/Madrid`, `mad1`. |
@@ -52,19 +52,19 @@ container.
 
 - Source: GitHub provider, repository `RamonDonadeu/listacompra`, branch `main`.
 - Compose path: `./docker-compose.prod.yml`, type `docker-compose`.
-- Domain: `bagit.radoca.xyz`, service `web`, port `80`, path `/`, HTTPS with Let's Encrypt.
+- Domain: `buyit.radoca.xyz`, service `web`, port `80`, path `/`, HTTPS with Let's Encrypt.
 - Auto deploy: off until the first deployment is healthy, then optional.
 
 ## First deployment
 
-1. DNS: create an `A` record `bagit.radoca.xyz → 85.31.239.72` at the DNS host of `radoca.xyz`
+1. DNS: create an `A` record `buyit.radoca.xyz → 85.31.239.72` at the DNS host of `radoca.xyz`
    and wait until it resolves (Let's Encrypt validates over HTTP).
 2. Push the repository to GitHub as `RamonDonadeu/listacompra` and grant the Dokploy GitHub app
    access to it (GitHub → Settings → Applications → the Dokploy app → Repository access).
 3. In Dokploy, check the compose service's provider settings (repository, branch, compose path).
 4. Deploy. The first start runs migrations and then the initial catalog ingest (several minutes);
    watch it in the `api` logs.
-5. Verify: `https://bagit.radoca.xyz/` loads the app and `https://bagit.radoca.xyz/api/health`
+5. Verify: `https://buyit.radoca.xyz/` loads the app and `https://buyit.radoca.xyz/api/health`
    returns OK.
 
 ## Operations
