@@ -2,9 +2,10 @@ import { Platform } from 'react-native';
 import { storage } from './storage';
 
 // Android emulator reaches the host machine at 10.0.2.2. On a real phone set EXPO_PUBLIC_API_URL
-// to your server (or your PC's LAN IP while developing).
+// to your server (or your PC's LAN IP while developing). The production web build uses a path on
+// its own origin ("/api"), which only makes sense on web: native needs an absolute URL.
 const DEFAULT_URL = Platform.OS === 'android' ? 'http://10.0.2.2:3000' : 'http://localhost:3000';
-export const API_URL = process.env.EXPO_PUBLIC_API_URL ?? DEFAULT_URL;
+export const API_URL = (process.env.EXPO_PUBLIC_API_URL || DEFAULT_URL).replace(/\/+$/, '');
 
 export interface User {
   id: string;
@@ -132,13 +133,17 @@ async function authed<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 const json = (body: unknown) => JSON.stringify(body);
 
+// Browsers may keep GET responses in their HTTP cache; API data is per user and must never come
+// back stale. Not on native: React Native's fetch polyfill rewrites the URL for "no-store".
+const NO_HTTP_CACHE: RequestInit = Platform.OS === 'web' ? { cache: 'no-store' } : {};
+
 async function request<T>(path: string, init: RequestInit = {}, auth = false): Promise<T> {
   // Only declare JSON when there is a body: an empty JSON body is rejected by the server.
   const headers: Record<string, string> = init.body ? { 'content-type': 'application/json' } : {};
   if (auth && accessToken) headers.authorization = `Bearer ${accessToken}`;
   let res: Response;
   try {
-    res = await fetch(`${API_URL}${path}`, { ...init, headers });
+    res = await fetch(`${API_URL}${path}`, { ...init, headers, ...NO_HTTP_CACHE });
   } catch {
     throw new ApiError('network_error', 0);
   }

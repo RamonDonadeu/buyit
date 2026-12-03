@@ -1,5 +1,18 @@
 # Welcome to your Expo app 👋
 
+## Web app (PWA)
+
+`npm run build:web` (with `EXPO_PUBLIC_API_URL=/api` in production) exports the web app to `dist/`
+and writes `dist/sw.js`, a service worker that precaches that build so the app opens offline.
+
+- `public/` is copied as-is: `index.html` (meta tags, manifest link, early install-prompt capture),
+  `manifest.webmanifest` and `icons/` (regenerate with `node scripts/generate-web-icons.mjs`).
+- The worker never touches `/api` or other origins. New deploys are installed in the background and
+  applied when the user taps *Actualizar* (`src/lib/pwa.tsx`, `src/lib/machines/pwa.ts`).
+- Serve `index.html`, `sw.js` and `manifest.webmanifest` with `Cache-Control: no-cache`;
+  `/_expo/static/` is content-hashed and can be cached as immutable. Unknown paths fall back to
+  `index.html`.
+
 This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
 
 ## Get started
