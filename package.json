@@ -1,9 +1,9 @@
 {
   "name": "listacompra",
   "private": true,
-  "workspaces": ["apps/*"],
+  "workspaces": ["apps/mobile"],
   "scripts": {
-    "api": "npm run dev -w apps/api",
+    "api": "docker compose up -d --build api",
     "mobile": "npm run start -w apps/mobile"
   }
 }
