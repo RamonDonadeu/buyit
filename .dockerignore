@@ -1,0 +1,8 @@
+.git
+.claude
+**/node_modules
+**/.expo
+**/*.log
+apps/api/target
+apps/api/.env
+.env
