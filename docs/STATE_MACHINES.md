@@ -47,11 +47,11 @@ any ──RESET──▶ loadingFirst   (previous results stay visible until the
 
 | Machine | States | Code | Tests |
 |---|---|---|---|
-| Catalog refresh run | `running` → `succeeded` / `partial` / `failed` / `interrupted` | `ingest_runs` table, `src/ingest/run.ts`; `GET /ingest/runs` | `src/ingest/run.integration.test.ts` |
-| Scheduler | idle ⇄ running; a tick while running is skipped (`protect`) | `src/ingest/schedule.ts` | `schedule.test.ts` |
-| Refresh token | active → revoked (rotation / logout) or expired | `refresh_tokens` (`revoked_at`, `expires_at`), `src/auth/service.ts` | `lists.integration.test.ts` |
-| Household invite | valid → expired (7 days) | `household_invites.expires_at` | `lists.integration.test.ts` |
-| List item | to buy ⇄ in cart (`checked`) → removed | `list_items.checked` | `lists.integration.test.ts` |
+| Catalog refresh run | `running` → `succeeded` / `partial` / `failed` / `interrupted` | `ingest_runs` table, `src/ingest/run.rs`; `GET /ingest/runs` | `tests/ingest_runs.rs` |
+| Scheduler | idle ⇄ running; a tick while running is skipped | `src/ingest/schedule.rs`, `Refresher` in `src/ingest/mod.rs` | `schedule.rs` (unit tests) |
+| Refresh token | active → revoked (rotation / logout) or expired | `refresh_tokens` (`revoked_at`, `expires_at`), `src/auth/service.rs` | `tests/auth.rs` |
+| Household invite | valid → expired (7 days) | `household_invites.expires_at` | `tests/lists.rs` |
+| List item | to buy ⇄ in cart (`checked`) → removed | `list_items.checked` | `tests/lists.rs` |
 
 `succeeded` = every store refreshed; `partial` = some failed (`results[].error` says why);
 `failed` = none did, or the run crashed. On startup the API closes its own scheduled runs left

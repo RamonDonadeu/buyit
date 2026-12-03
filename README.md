@@ -1,9 +1,9 @@
 # Lista de la compra
 
-App móvil (Expo / React Native, también web) + API propia (Fastify + Postgres).
+App móvil (Expo / React Native, también web) + API propia (Rust: axum + Postgres).
 
 ```
-apps/api      Backend: auth (email + Google), catálogo, ingestores de supermercados
+apps/api      Backend (Rust): auth (email + Google), catálogo, ingestores de supermercados
 apps/mobile   App Expo (iOS / Android / web)
 docs/ROADMAP.md  Fases y notas
 ```
@@ -11,27 +11,65 @@ docs/ROADMAP.md  Fases y notas
 ## Arranque en local
 
 ```bash
-docker compose up -d                         # Postgres
 cp apps/api/.env.example apps/api/.env       # y pon un JWT_SECRET largo
-npm run db:migrate -w apps/api               # crea las tablas
-npm run api                                  # API en http://localhost:3000
-npm run ingest:all -w apps/api               # primera descarga de Mercadona y Consum (~10 min)
+docker compose up -d                         # Postgres + API en http://localhost:3000
+docker compose exec api listacompra-api ingest all   # primera descarga de Mercadona y Consum (~10 min)
 npm run mobile                               # app (Expo)
 ```
+
+El API aplica las migraciones al arrancar. Si el catálogo está vacío (primer despliegue) y la
+actualización automática no está desactivada, lanza él solo la primera descarga en segundo plano.
+
+Con Rust instalado también se puede arrancar sin Docker (solo Postgres en Docker):
+
+```bash
+docker compose up -d db
+cd apps/api && cargo run -- serve            # lee apps/api/.env
+```
+
+## Comandos del API
+
+El binario `listacompra-api` (en la imagen Docker: `docker compose exec api listacompra-api …`):
+
+- `serve` — migra y sirve el API (por defecto)
+- `migrate` — solo aplica migraciones
+- `ingest all` (o `ingest mercadona`, `ingest consum`; opcional: zona de precios de Mercadona, p. ej. `ingest mercadona bcn1`)
+- `categories` — recalcula el árbol común de categorías y los filtros de dieta
+- `healthcheck` — comprueba `GET /health` (lo usa el `HEALTHCHECK` de la imagen)
 
 ## Actualización de catálogos
 
 El API descarga de nuevo los catálogos de todos los supermercados **cada día a las 06:00**
 (hora de Madrid), mientras esté encendido. Se configura en `apps/api/.env`:
 
-- `INGEST_CRON=0 6 * * *` — diaria. Semanal (lunes): `0 6 * * 1`. Desactivar: `off`.
+- `INGEST_CRON=0 6 * * *` — diaria. Semanal (lunes): `0 6 * * 1`. Desactivar: `off` (también
+  desactiva la primera descarga automática con el catálogo vacío).
 - `INGEST_TZ=Europe/Madrid`
 
 Si una descarga sigue en marcha cuando toca la siguiente, esa se salta. Si un supermercado
 falla (por ejemplo, porque cambió su web), los demás se actualizan igualmente y queda en el log.
-A mano: `npm run ingest:all -w apps/api` (o `ingest:mercadona`, `ingest:consum`).
+A mano: `listacompra-api ingest all`.
 
 En un móvil real, define `EXPO_PUBLIC_API_URL` (por ejemplo `http://IP-DE-TU-PC:3000`).
+
+## Logs
+
+El API escribe una línea JSON por evento en stdout (`time`, `level`, `msg` y campos), con una
+línea por petición. Nivel con `LOG_LEVEL` (`debug` | `info` | `warn` | `error`; por defecto `info`).
+
+## Producción detrás de proxies
+
+El límite de peticiones de login/registro va por IP del cliente. Detrás de proxies (Traefik →
+nginx → API) hay que decirle al API en cuáles confiar para leer `X-Forwarded-For`, con
+`TRUST_PROXY`:
+
+- vacío (por defecto): se usa la IP de la conexión (sin proxy delante);
+- un número, p. ej. `TRUST_PROXY=2`: hay exactamente esos proxies delante;
+- redes, p. ej. `TRUST_PROXY=172.16.0.0/12,10.0.0.0/8`: se confía en los proxies con esas IPs.
+
+La cadena se lee de derecha a izquierda y se para en el primer salto no fiable, así que un
+`X-Forwarded-For` inventado por el cliente no cuela. Cada proxy debe **añadir** la IP que ve
+(nginx: `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`).
 
 ## Login con Google
 
