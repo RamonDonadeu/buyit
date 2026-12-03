@@ -8,6 +8,7 @@ import { Txt } from './text';
 import { colors, fonts, radius, shadow } from './theme';
 
 const TAB_BAR_HEIGHT = 64;
+const MENU_STEPS = 'abre el menú del navegador y elige «Instalar aplicación» o «Añadir a pantalla de inicio».';
 
 /** Web only: "new version" notice, or else the one-off install hint. Floats above the tab bar. */
 export function PwaBanner() {
@@ -42,6 +43,8 @@ export function PwaBanner() {
           Instala Cesta: toca <Ionicons name="share-outline" size={15} color={colors.white} /> Compartir y luego
           «Añadir a pantalla de inicio».
         </Txt>
+      ) : install.kind === 'waiting' ? (
+        <Txt style={styles.text}>Instala Cesta: {MENU_STEPS}</Txt>
       ) : (
         <>
           <Txt style={styles.text}>Instala Cesta y ábrela como una app.</Txt>
@@ -60,7 +63,7 @@ export function PwaBanner() {
 /** Permanent install entry for the profile screen; renders nothing when it can't be installed. */
 export function InstallCard() {
   const { install, promptInstall } = usePwa();
-  if (install.kind !== 'available' && install.kind !== 'iosManual' && install.kind !== 'prompting') return null;
+  if (install.kind === 'unsupported' || install.kind === 'installed') return null;
 
   return (
     <View style={styles.card}>
@@ -71,6 +74,10 @@ export function InstallCard() {
         <Txt variant="caption" style={styles.cardText}>
           En Safari, toca <Ionicons name="share-outline" size={14} color={colors.muted} /> Compartir y elige «Añadir a
           pantalla de inicio». Cesta se abrirá a pantalla completa, como una app.
+        </Txt>
+      ) : install.kind === 'waiting' ? (
+        <Txt variant="caption" style={styles.cardText}>
+          Para instalar Cesta, {MENU_STEPS}
         </Txt>
       ) : (
         <>

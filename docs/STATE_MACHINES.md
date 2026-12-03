@@ -49,7 +49,7 @@ any ──RESET──▶ loadingFirst   (previous results stay visible until the
 ```
 waiting ──PROMPT_READY──▶ available ──PROMPT──▶ prompting ──ACCEPTED──▶ installed
    ▲                                                └──REJECTED──▶ waiting   (a prompt is single-use)
-iosManual: no prompt API, the UI shows "Añadir a pantalla de inicio" instructions
+waiting and iosManual: no prompt, the UI shows manual "Añadir a pantalla de inicio" instructions
 current ──UPDATE_READY──▶ available ──APPLY──▶ applying
 ```
 The service worker only caches the app shell (never `/api`), so offline the app opens and the

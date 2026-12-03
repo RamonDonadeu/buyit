@@ -7,8 +7,8 @@
  *      └─────────────────────────────────────────────────────────────┘
  *   iosManual (no prompt API: manual "Añadir a pantalla de inicio")
  *   any web state ──INSTALLED──▶ installed
- * "waiting" is installable only once the browser offers a prompt (Chrome/Edge/Android). A prompt
- * can be shown once; after a rejection we wait for the browser to offer a new one.
+ * "waiting" has no prompt (yet): many browsers never offer one, so it shows the browser-menu
+ * instructions. A prompt can be shown once; after a rejection we wait for a new one.
  *
  * Update:
  *   current ──UPDATE_READY──▶ available ──APPLY──▶ applying   (the page reloads on the new version)
@@ -61,8 +61,9 @@ export function installReducer(state: InstallState, event: InstallEvent): Instal
   }
 }
 
-/** The app can be installed right now (by prompt or by following the iOS instructions). */
-export const canInstall = (s: InstallState) => s.kind === 'available' || s.kind === 'iosManual';
+/** There is a way to install right now: by prompt or by following manual instructions. */
+export const canInstall = (s: InstallState) =>
+  s.kind === 'waiting' || s.kind === 'available' || s.kind === 'iosManual';
 
 export type UpdateState = { kind: 'current' } | { kind: 'available' } | { kind: 'applying' };
 export type UpdateEvent = { type: 'UPDATE_READY' } | { type: 'APPLY' };

@@ -12,9 +12,9 @@ describe('install machine', () => {
     expect(initialInstall({ web: true, standalone: false, ios: false })).toEqual({ kind: 'waiting' });
   });
 
-  it('is installable only once the browser offers a prompt', () => {
+  it('offers manual install until the browser offers a prompt', () => {
     const waiting: InstallState = { kind: 'waiting' };
-    expect(canInstall(waiting)).toBe(false);
+    expect(canInstall(waiting)).toBe(true);
     expect(run(waiting, 'PROMPT')).toEqual(waiting);
     const available = run(waiting, 'PROMPT_READY');
     expect(available).toEqual({ kind: 'available' });
@@ -28,7 +28,6 @@ describe('install machine', () => {
   it('waits for a new prompt after a rejection (a prompt can only be shown once)', () => {
     const s = run({ kind: 'waiting' }, 'PROMPT_READY', 'PROMPT', 'REJECTED');
     expect(s).toEqual({ kind: 'waiting' });
-    expect(canInstall(s)).toBe(false);
     expect(run(s, 'PROMPT_READY')).toEqual({ kind: 'available' });
   });
 
