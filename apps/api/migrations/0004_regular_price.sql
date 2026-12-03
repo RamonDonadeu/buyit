@@ -1,0 +1,1 @@
+ALTER TABLE "products" ADD COLUMN "regular_price" numeric(10, 2);
