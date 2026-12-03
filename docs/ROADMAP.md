@@ -15,11 +15,11 @@
 - [x] Buscar: orden alfabético sin agrupar; favoritos primero solo al buscar texto
 - [x] Actualización automática diaria de catálogos (06:00, configurable con INGEST_CRON)
 - [x] Dieta vegetariana / vegana (Perfil › Mi dieta): por categoría + palabras del nombre, orientativo
-      (reglas en `apps/api/src/ingest/diet.ts`; se recalcula tras cada actualización)
+      (reglas en `apps/api/src/ingest/diet.rs`; se recalcula tras cada actualización)
 - [ ] Alergias e intolerancias (sin gluten, sin lactosa…) con los alérgenos oficiales de Mercadona
 - [ ] Guardar "Mi dieta" en la cuenta (ahora es por dispositivo) y aplicarla también al menú semanal
 - [x] Pantalla Categorías (botón en Buscar): árbol común de 26 categorías; Consum se asigna
-      automáticamente al árbol de Mercadona por votación de nombres parecidos (`npm run categories:refresh`)
+      automáticamente al árbol de Mercadona por votación de nombres parecidos (`listacompra-api categories`)
 - [ ] Corregir a mano asignaciones dudosas de Consum (tabla `category_map`, columna `manual`)
 - [ ] Cruzar el mismo producto entre tiendas por EAN (Mercadona no da EAN: habrá que emparejar por nombre)
 - [ ] Ajustes de usuario guardados en la cuenta (ahora son por dispositivo)

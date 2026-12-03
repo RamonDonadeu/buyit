@@ -6,3 +6,4 @@ dist/
 .expo/
 *.log
 .DS_Store
+target/
