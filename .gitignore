@@ -7,3 +7,5 @@ dist/
 *.log
 .DS_Store
 target/
+.claude/worktrees/
+.claude/settings.local.json

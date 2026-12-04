@@ -4,6 +4,12 @@ Monorepo: `apps/api` (Rust: axum + sqlx + Postgres, its own Cargo project, not a
 and `apps/mobile` (Expo / React Native, also web; the only npm workspace). Product notes and plans:
 `docs/ROADMAP.md`. UI copy is Spanish; code and comments are English.
 
+## Mobile-first
+The app is used mainly on phones: the primary target is the web app / PWA on iPhone and Android,
+and the native Expo build must not break. Any change a user can see or touch is designed for a narrow
+phone first and follows the `mobile-ui` skill (`.claude/skills/mobile-ui/`), including its
+verification checklist. Design reviews follow `.claude/skills/mobile-design-review/`.
+
 ## Run
 ```bash
 cp apps/api/.env.example apps/api/.env   # once
