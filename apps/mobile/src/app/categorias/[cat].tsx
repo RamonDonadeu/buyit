@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { resourceData } from '@/lib/machines/resource';
 import { useResource } from '@/lib/use-resource';
 import { ScrollView, StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { api } from '@/lib/api';
 import { useDietParam } from '@/lib/settings';
 import { AppHeader } from '@/ui/app-header';
@@ -17,6 +18,7 @@ export default function CategoriaScreen() {
   const { stores, selected, toggle } = useStoreFilter('searchStores');
   const [sub, setSub] = useState<string | null>(null);
   const diet = useDietParam();
+  const insets = useSafeAreaInsets();
   // Only feeds the subcategory chips; if it fails the products below still load on their own.
   const [tree] = useResource(() => api.categories(selected, diet), [selected.join(','), diet]);
   const node = resourceData(tree)?.find((n) => n.name === cat) ?? null;
@@ -46,6 +48,7 @@ export default function CategoriaScreen() {
         cat1={cat}
         cat2={sub ?? undefined}
         showStore={stores.length > 1}
+        bottomInset={insets.bottom}
         empty={<EmptyState icon="file-tray-outline" title="Sin productos" text="Prueba con otro supermercado o subcategoría." />}
       />
     </View>

@@ -6,9 +6,8 @@ import { useKeyboardOpen } from '@/lib/keyboard';
 import { usePwa } from '@/lib/pwa';
 import { Logo } from './logo';
 import { Txt } from './text';
-import { BRAND, colors, fonts, radius, shadow } from './theme';
+import { BRAND, colors, fonts, radius, shadow, TAB_BAR_HEIGHT } from './theme';
 
-const TAB_BAR_HEIGHT = 64;
 const MENU_STEPS = 'abre el menú del navegador y elige «Instalar aplicación» o «Añadir a pantalla de inicio».';
 
 /** Web only: "new version" notice, or else the one-off install hint. Floats above the tab bar. */

@@ -41,7 +41,8 @@ standard. Re-check the source before relaxing a rule: browser behaviour in parti
 - Backgrounds draw edge to edge; text and controls stay inside the safe area. Use
   `useSafeAreaInsets()` for anything pinned to an edge (Apple HIG Layout; Android edge-to-edge:
   https://developer.android.com/design/ui/mobile/guides/layout-and-content/edge-to-edge.md.txt).
-  **On web it currently returns zero** (see the PWA reference).
+  A screen without the tab bar adds `insets.bottom` to the end of its scroller (see
+  `ProductFeed`'s `bottomInset`).
 - Never put a tap or drag target under the system gesture areas at the screen edges or bottom (same
   Android source).
 - Cap content width (`maxWidth: 720`, forms `440`) and centre it, as existing screens do (Project).

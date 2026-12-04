@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '@/lib/auth';
 import { Logo } from './logo';
 import { Txt } from './text';
@@ -13,9 +14,10 @@ import { BRAND, colors, fonts, radius } from './theme';
 export function OfflineScreen() {
   const { retry, signOut, loading } = useAuth();
   const [leaving, setLeaving] = useState(false);
+  const insets = useSafeAreaInsets();
 
   return (
-    <View style={styles.wrap}>
+    <View style={[styles.wrap, { paddingTop: insets.top + 24, paddingBottom: insets.bottom + 24 }]}>
       <Logo size={64} />
       <Txt style={styles.brand}>{BRAND}</Txt>
       <View style={styles.icon}>

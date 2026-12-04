@@ -9,6 +9,7 @@ import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { useEffect, useRef } from 'react';
 import { KeyboardAvoidingView } from 'react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from '@/lib/auth';
 import { FavoritesProvider } from '@/lib/favorites';
 import { useViewportKeyboard } from '@/lib/keyboard';
@@ -67,18 +68,21 @@ function Routes() {
 export default function RootLayout() {
   useViewportKeyboard();
   return (
-    <PwaProvider>
-      <AuthProvider>
-        <SettingsProvider>
-          {/* Native keyboard handling for every screen; a no-op on web, see lib/keyboard.web.ts. */}
-          <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
-            <ToastProvider>
-              <Routes />
-              <PwaBanner />
-            </ToastProvider>
-          </KeyboardAvoidingView>
-        </SettingsProvider>
-      </AuthProvider>
-    </PwaProvider>
+    // On web expo-router's own provider always reports zero insets; this one reads env(safe-area-inset-*).
+    <SafeAreaProvider>
+      <PwaProvider>
+        <AuthProvider>
+          <SettingsProvider>
+            {/* Native keyboard handling for every screen; a no-op on web, see lib/keyboard.web.ts. */}
+            <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+              <ToastProvider>
+                <Routes />
+                <PwaBanner />
+              </ToastProvider>
+            </KeyboardAvoidingView>
+          </SettingsProvider>
+        </AuthProvider>
+      </PwaProvider>
+    </SafeAreaProvider>
   );
 }
