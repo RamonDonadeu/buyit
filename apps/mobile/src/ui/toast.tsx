@@ -1,8 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
 import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from 'react';
 import { Animated, Platform, StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Txt } from './text';
-import { colors, fonts, radius, shadow } from './theme';
+import { colors, fonts, radius, shadow, TAB_BAR_HEIGHT } from './theme';
 
 type Show = (message: string, icon?: keyof typeof Ionicons.glyphMap) => void;
 const ToastContext = createContext<Show>(() => {});
@@ -13,6 +14,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const anim = useRef(new Animated.Value(0)).current;
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const native = Platform.OS !== 'web';
+  const insets = useSafeAreaInsets();
 
   const show = useCallback<Show>(
     (text, icon = 'checkmark-circle') => {
@@ -35,6 +37,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             pointerEvents="none"
             style={[
               styles.toast,
+              { bottom: insets.bottom + TAB_BAR_HEIGHT + 32 },
               {
                 opacity: anim,
                 transform: [{ translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [20, 0] }) }],
@@ -59,7 +62,6 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 16,
     right: 16,
-    bottom: 96,
     alignSelf: 'center',
     maxWidth: 520,
     marginHorizontal: 'auto',
