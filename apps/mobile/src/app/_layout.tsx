@@ -8,6 +8,7 @@ import {
 import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { useEffect, useRef } from 'react';
+import { KeyboardAvoidingView } from 'react-native';
 import { AuthProvider, useAuth } from '@/lib/auth';
 import { FavoritesProvider } from '@/lib/favorites';
 import { useViewportKeyboard } from '@/lib/keyboard';
@@ -69,10 +70,13 @@ export default function RootLayout() {
     <PwaProvider>
       <AuthProvider>
         <SettingsProvider>
-          <ToastProvider>
-            <Routes />
-            <PwaBanner />
-          </ToastProvider>
+          {/* Native keyboard handling for every screen; a no-op on web, see lib/keyboard.web.ts. */}
+          <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+            <ToastProvider>
+              <Routes />
+              <PwaBanner />
+            </ToastProvider>
+          </KeyboardAvoidingView>
         </SettingsProvider>
       </AuthProvider>
     </PwaProvider>

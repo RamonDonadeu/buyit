@@ -1,19 +1,13 @@
+import { Ionicons } from '@expo/vector-icons';
 import { Link, type Href } from 'expo-router';
-import { useCallback, useState } from 'react';
-import {
-  ActivityIndicator,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { useCallback, useRef, useState, type RefObject } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { keepKeyboard, keyboardGroup, useKeyboardOpen } from '@/lib/keyboard';
+import { Form, type FormHandle } from '@/ui/form';
 import { Logo } from '@/ui/logo';
-import { TextField } from '@/ui/text-field';
+import { TextField, type TextFieldHandle } from '@/ui/text-field';
 import { BRAND, colors, fonts, radius } from '@/ui/theme';
 import { GoogleButton, googleConfigured } from './google-button';
 
@@ -26,6 +20,15 @@ const MESSAGES: Record<string, string> = {
   network_error: 'No se pudo conectar con el servidor',
 };
 
+/** Return key "next": moves to the following field without closing the keyboard. */
+const nextKey = (field: RefObject<TextFieldHandle | null>) => ({
+  returnKeyType: 'next' as const,
+  submitBehavior: 'submit' as const,
+  // react-native-web only knows the older prop.
+  blurOnSubmit: false,
+  onSubmitEditing: () => field.current?.focus(),
+});
+
 export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
   const { signIn, signUp } = useAuth();
   const [name, setName] = useState('');
@@ -33,9 +36,18 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   const register = mode === 'register';
+  const typing = useKeyboardOpen();
+  const form = useRef<FormHandle>(null);
+  const emailField = useRef<TextFieldHandle>(null);
+  const passwordField = useRef<TextFieldHandle>(null);
+  // `busy` is only visible after a render: two quick presses of the return key must not send twice.
+  const sending = useRef(false);
 
   const submit = async () => {
+    if (sending.current) return;
+    sending.current = true;
     setError(null);
     setBusy(true);
     try {
@@ -44,81 +56,130 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
     } catch (e) {
       setError(MESSAGES[e instanceof ApiError ? e.code : ''] ?? 'Ha ocurrido un error');
     } finally {
+      sending.current = false;
       setBusy(false);
     }
   };
+  const requestSubmit = () => form.current?.submit();
 
   const onGoogleError = useCallback((msg: string) => setError(msg), []);
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+    <ScrollView contentContainerStyle={[styles.container, typing && styles.containerTyping]} keyboardShouldPersistTaps="handled">
+      {/* The brand makes room for the form while the keyboard is on screen. */}
+      {!typing && (
         <View style={styles.brand}>
           <Logo size={72} />
           <Text style={styles.wordmark}>{BRAND}</Text>
           <Text style={styles.tagline}>Tu lista de la compra, con precios reales</Text>
         </View>
+      )}
 
-        <Text style={styles.title}>{register ? 'Crear cuenta' : 'Iniciar sesión'}</Text>
+      <Text style={styles.title}>{register ? 'Crear cuenta' : 'Iniciar sesión'}</Text>
 
-        {register && (
+      <Form ref={form} onSubmit={submit}>
+        <View {...keyboardGroup} style={styles.fields}>
+          {register && (
+            <TextField
+              id="register-name"
+              style={styles.field}
+              placeholder="Nombre"
+              accessibilityLabel="Nombre"
+              autoComplete="name"
+              autoCapitalize="words"
+              value={name}
+              onChangeText={setName}
+              {...nextKey(emailField)}
+            />
+          )}
           <TextField
+            ref={emailField}
+            id={`${mode}-email`}
             style={styles.field}
-            placeholder="Nombre"
-            accessibilityLabel="Nombre"
-            value={name}
-            onChangeText={setName}
+            placeholder="Email"
+            accessibilityLabel="Email"
+            autoCapitalize="none"
+            autoCorrect={false}
+            // Password managers key the saved credential on the "username" of the sign-in form.
+            autoComplete={register ? 'email' : 'username'}
+            keyboardType="email-address"
+            value={email}
+            onChangeText={setEmail}
+            {...nextKey(passwordField)}
           />
-        )}
-        <TextField
-          style={styles.field}
-          placeholder="Email"
-          accessibilityLabel="Email"
-          autoCapitalize="none"
-          autoComplete="email"
-          keyboardType="email-address"
-          value={email}
-          onChangeText={setEmail}
-        />
-        <TextField
-          style={styles.field}
-          placeholder="Contraseña"
-          accessibilityLabel="Contraseña"
-          secureTextEntry
-          autoComplete={register ? 'new-password' : 'current-password'}
-          value={password}
-          onChangeText={setPassword}
-          onSubmitEditing={submit}
-        />
+          <TextField
+            ref={passwordField}
+            id={`${mode}-password`}
+            style={styles.field}
+            placeholder="Contraseña"
+            accessibilityLabel="Contraseña"
+            secureTextEntry={!showPassword}
+            autoCapitalize="none"
+            autoCorrect={false}
+            autoComplete={register ? 'new-password' : 'current-password'}
+            value={password}
+            onChangeText={setPassword}
+            returnKeyType="go"
+            onSubmitEditing={requestSubmit}
+            trailing={
+              <Pressable
+                {...keepKeyboard}
+                onPress={() => setShowPassword((shown) => !shown)}
+                style={({ pressed }) => [styles.eye, pressed && { opacity: 0.6 }]}
+                accessibilityRole="button"
+                accessibilityLabel={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+              >
+                <Ionicons name={showPassword ? 'eye-off-outline' : 'eye-outline'} size={22} color={colors.muted} />
+              </Pressable>
+            }
+          />
 
-        {error && <Text style={styles.error}>{error}</Text>}
+          {error && (
+            <Text style={styles.error} role="alert">
+              {error}
+            </Text>
+          )}
 
-        <Pressable style={[styles.primary, busy && { opacity: 0.6 }]} disabled={busy} onPress={submit}>
-          {busy ? <ActivityIndicator color={colors.white} /> : <Text style={styles.primaryText}>{register ? 'Registrarme' : 'Entrar'}</Text>}
-        </Pressable>
+          <Pressable
+            {...keepKeyboard}
+            style={({ pressed }) => [styles.primary, (busy || pressed) && { opacity: 0.6 }]}
+            disabled={busy}
+            onPress={requestSubmit}
+            accessibilityRole="button"
+          >
+            {busy ? (
+              <ActivityIndicator color={colors.white} />
+            ) : (
+              <Text style={styles.primaryText}>{register ? 'Registrarme' : 'Entrar'}</Text>
+            )}
+          </Pressable>
+        </View>
+      </Form>
 
-        {googleConfigured && (
-          <View style={{ gap: 12 }}>
-            <Text style={styles.or}>o</Text>
-            <GoogleButton onError={onGoogleError} />
-          </View>
-        )}
+      {googleConfigured && (
+        <View style={{ gap: 12 }}>
+          <Text style={styles.or}>o</Text>
+          <GoogleButton onError={onGoogleError} />
+        </View>
+      )}
 
-        <Link href={(register ? '/login' : '/register') as Href} replace style={styles.link}>
-          {register ? '¿Ya tienes cuenta? Inicia sesión' : '¿No tienes cuenta? Regístrate'}
-        </Link>
-      </ScrollView>
-    </KeyboardAvoidingView>
+      <Link href={(register ? '/login' : '/register') as Href} replace style={styles.link}>
+        {register ? '¿Ya tienes cuenta? Inicia sesión' : '¿No tienes cuenta? Regístrate'}
+      </Link>
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flexGrow: 1, justifyContent: 'center', padding: 24, gap: 14, maxWidth: 440, width: '100%', alignSelf: 'center' },
+  containerTyping: { justifyContent: 'flex-start', paddingVertical: 12, gap: 10 },
   brand: { alignItems: 'center', gap: 6, marginBottom: 18 },
   wordmark: { fontFamily: fonts.black, fontSize: 40, color: colors.primary, letterSpacing: -0.8 },
   tagline: { fontFamily: fonts.semibold, fontSize: 15, color: colors.muted },
   title: { fontFamily: fonts.black, fontSize: 22, color: colors.text, marginBottom: 2 },
+  fields: { gap: 12 },
   field: { minHeight: 52 },
+  eye: { width: 44, height: 44, marginRight: -10, alignItems: 'center', justifyContent: 'center' },
   primary: { backgroundColor: colors.primary, borderRadius: radius.pill, height: 50, alignItems: 'center', justifyContent: 'center' },
   primaryText: { color: colors.white, fontSize: 16, fontFamily: fonts.bold },
   error: { color: colors.danger, fontFamily: fonts.semibold },
