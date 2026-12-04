@@ -27,6 +27,9 @@ export const fonts = {
 
 export const radius = { sm: 8, md: 12, lg: 16, pill: 999 };
 
+/** Room for the tabs themselves; the bottom safe area inset goes on top of it. */
+export const TAB_BAR_HEIGHT = 64;
+
 export const shadow = {
   shadowColor: '#1B2420',
   shadowOpacity: 0.06,

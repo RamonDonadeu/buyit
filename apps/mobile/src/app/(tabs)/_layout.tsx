@@ -1,10 +1,11 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Tabs } from 'expo-router';
 import { Platform } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useKeyboardOpen } from '@/lib/keyboard';
 import { useListStore } from '@/lib/list-store';
 import { AppHeader } from '@/ui/app-header';
-import { colors, fonts } from '@/ui/theme';
+import { colors, fonts, TAB_BAR_HEIGHT } from '@/ui/theme';
 
 type Icon = keyof typeof Ionicons.glyphMap;
 const icon =
@@ -17,6 +18,7 @@ function TabsNav() {
   const { items, activeName } = useListStore();
   const toBuy = items.filter((i) => !i.checked).length;
   const typing = useKeyboardOpen();
+  const insets = useSafeAreaInsets();
 
   return (
     <Tabs
@@ -31,7 +33,8 @@ function TabsNav() {
         tabBarStyle: {
           backgroundColor: colors.surface,
           borderTopColor: colors.border,
-          height: 64,
+          // A custom height is the total one: React Navigation still pads the inset inside it.
+          height: TAB_BAR_HEIGHT + insets.bottom,
           paddingTop: 6,
           display: Platform.OS === 'web' && typing ? 'none' : 'flex',
         },
