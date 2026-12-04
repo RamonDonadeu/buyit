@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { api } from '@/lib/api';
 import { resourceData } from '@/lib/machines/resource';
 import { useResource } from '@/lib/use-resource';
@@ -20,6 +21,7 @@ export default function CategoriasScreen() {
   // Same store selection as Buscar.
   const { stores, selected, toggle } = useStoreFilter('searchStores');
   const diet = useDietParam();
+  const insets = useSafeAreaInsets();
   // loading / ready / reloading / failed — older responses are dropped (lib/machines/resource.ts).
   const [res, reload] = useResource(() => api.categories(selected, diet), [selected.join(','), diet]);
   const tree = resourceData(res);
@@ -43,7 +45,7 @@ export default function CategoriasScreen() {
           keyExtractor={(c) => c.name}
           numColumns={2}
           columnWrapperStyle={{ gap: 10 }}
-          contentContainerStyle={styles.grid}
+          contentContainerStyle={[styles.grid, { paddingBottom: 16 + insets.bottom }]}
           renderItem={({ item }) => (
             <Pressable
               style={({ pressed }) => [styles.card, pressed && { opacity: 0.75, transform: [{ scale: 0.98 }] }]}

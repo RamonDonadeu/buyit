@@ -29,6 +29,8 @@ interface Props {
   reloadKey?: number;
   /** Label each product with its store (only useful when there is more than one store). */
   showStore?: boolean;
+  /** Bottom safe area inset, for screens where no tab bar sits under the list. */
+  bottomInset?: number;
   empty: ReactElement;
 }
 
@@ -37,7 +39,7 @@ interface Props {
  * with the user's favorites first.
  * Loading, end-of-list and errors follow the explicit machine in lib/machines/paged-list.ts.
  */
-export function ProductFeed({ q, stores, favoritesOnly = false, offersOnly = false, cat1, cat2, reloadKey = 0, showStore = false, empty }: Props) {
+export function ProductFeed({ q, stores, favoritesOnly = false, offersOnly = false, cat1, cat2, reloadKey = 0, showStore = false, bottomInset = 0, empty }: Props) {
   const { byProduct, setProductQty } = useListStore();
   const favs = useFavorites();
   const { settings } = useSettings();
@@ -111,7 +113,7 @@ export function ProductFeed({ q, stores, favoritesOnly = false, offersOnly = fal
       data={rows}
       keyExtractor={(r) => r.key}
       stickyHeaderIndices={sticky}
-      contentContainerStyle={styles.list}
+      contentContainerStyle={[styles.list, { paddingBottom: 24 + bottomInset }]}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
       onEndReached={loadMore}
@@ -166,7 +168,7 @@ export function ProductFeed({ q, stores, favoritesOnly = false, offersOnly = fal
 
 const styles = StyleSheet.create({
   moreError: { alignItems: 'center', gap: 8, marginVertical: 20 },
-  list: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 24, width: '100%', maxWidth: 720, alignSelf: 'center' },
+  list: { paddingHorizontal: 16, paddingTop: 8, width: '100%', maxWidth: 720, alignSelf: 'center' },
   header: {
     flexDirection: 'row',
     alignItems: 'center',

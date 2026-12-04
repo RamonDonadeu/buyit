@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ApiError, api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { keepKeyboard, keyboardGroup, useKeyboardOpen } from '@/lib/keyboard';
@@ -25,6 +26,7 @@ export default function HouseholdScreen() {
   const home = households?.[0];
   const shownSize = size ?? home?.size ?? 2;
   const typing = useKeyboardOpen();
+  const insets = useSafeAreaInsets();
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const joinCardY = useRef(0);
   const [typingCode, setTypingCode] = useState(false);
@@ -70,7 +72,7 @@ export default function HouseholdScreen() {
       <AppHeader subtitle="Perfil y familia" back />
       <ScrollView
         ref={scroll}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[styles.content, { paddingBottom: 16 + insets.bottom }]}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
