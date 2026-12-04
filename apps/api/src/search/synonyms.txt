@@ -1,0 +1,21 @@
+# Words that mean the same product: one group per line, separated by commas.
+# Single words, lower case, without accents, in singular (plurals are handled by the search).
+patata, papa
+yogur, yogurt, yoghourt
+bacon, beicon, baicon
+boniato, batata
+judia, alubia, frijol
+cacahuete, mani
+gamba, camaron
+melocoton, durazno
+platano, banana
+guisante, arveja, chicharo
+zumo, jugo
+cerveza, birra
+golosina, chucheria
+calabacin, zucchini
+friegaplatos, lavavajillas
+champu, shampoo
+whisky, whiskey, guisqui
+espagueti, spaghetti
+ketchup, catsup
