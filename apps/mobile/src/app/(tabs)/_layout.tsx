@@ -1,5 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Tabs } from 'expo-router';
+import { Platform } from 'react-native';
+import { useKeyboardOpen } from '@/lib/keyboard';
 import { useListStore } from '@/lib/list-store';
 import { AppHeader } from '@/ui/app-header';
 import { colors, fonts } from '@/ui/theme';
@@ -14,6 +16,7 @@ const icon =
 function TabsNav() {
   const { items, activeName } = useListStore();
   const toBuy = items.filter((i) => !i.checked).length;
+  const typing = useKeyboardOpen();
 
   return (
     <Tabs
@@ -22,7 +25,16 @@ function TabsNav() {
         tabBarActiveTintColor: colors.primary,
         tabBarInactiveTintColor: colors.faint,
         tabBarLabelStyle: { fontFamily: fonts.bold, fontSize: 12 },
-        tabBarStyle: { backgroundColor: colors.surface, borderTopColor: colors.border, height: 64, paddingTop: 6 },
+        // The tabs would take room the keyboard leaves for the screen. Native has its own option;
+        // react-native-web never fires the events it relies on.
+        tabBarHideOnKeyboard: true,
+        tabBarStyle: {
+          backgroundColor: colors.surface,
+          borderTopColor: colors.border,
+          height: 64,
+          paddingTop: 6,
+          display: Platform.OS === 'web' && typing ? 'none' : 'flex',
+        },
         tabBarBadgeStyle: { backgroundColor: colors.accent, fontFamily: fonts.bold, fontSize: 11 },
       }}
     >

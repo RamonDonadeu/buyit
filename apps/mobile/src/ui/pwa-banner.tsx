@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSegments } from 'expo-router';
 import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useKeyboardOpen } from '@/lib/keyboard';
 import { usePwa } from '@/lib/pwa';
 import { Logo } from './logo';
 import { Txt } from './text';
@@ -15,7 +16,11 @@ export function PwaBanner() {
   const { install, update, hintVisible, hideHint, promptInstall, applyUpdate } = usePwa();
   const insets = useSafeAreaInsets();
   const segments = useSegments();
+  const typing = useKeyboardOpen();
   const bottom = insets.bottom + 12 + (segments[0] === '(tabs)' ? TAB_BAR_HEIGHT : 0);
+
+  // A floating notice would cover the field being typed in.
+  if (typing) return null;
 
   if (update.kind !== 'current') {
     const applying = update.kind === 'applying';

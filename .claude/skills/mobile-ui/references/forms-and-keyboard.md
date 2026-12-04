@@ -76,4 +76,17 @@ Native: `KeyboardAvoidingView` or scroll insets; `keyboardShouldPersistTaps="han
 holding inputs or their buttons, so the first tap is not swallowed by closing the keyboard.
 Result lists use `keyboardDismissMode="on-drag"` and stay scrollable with the keyboard open.
 
-A desktop browser in a phone-sized window shows **no** keyboard. Say what still needs a real device.
+### Use what the app already has
+
+| Need | Use |
+|---|---|
+| A text field | `TextField` (`ui/text-field.tsx`), never a bare `TextInput` |
+| Keyboard follows the screen | Nothing to do: native has one `KeyboardAvoidingView` in the root layout, web has `useViewportKeyboard()` (`lib/keyboard.web.ts`) mounted there. Do not nest another |
+| React to the keyboard (hide a logo, a footer) | `useKeyboardOpen()` (`lib/keyboard`) |
+| Keep a field and its button visible together | Spread `keyboardGroup` on the `View` around both |
+| A button pressed while typing (show password, add) | Spread `keepKeyboard` on it |
+| Fields submitted together, autofill | `Form` (`ui/form`), calling `ref.current.submit()` from the button and the last field |
+| A scroller with inputs or their buttons | `keyboardShouldPersistTaps="handled"` |
+
+A desktop browser in a phone-sized window shows **no** keyboard: emulate it (shrink the viewport for
+Android; replace `window.visualViewport` for iOS) and say what still needs a real device.

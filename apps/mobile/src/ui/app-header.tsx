@@ -3,6 +3,7 @@ import { useRouter } from 'expo-router';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '@/lib/auth';
+import { useKeyboardOpen } from '@/lib/keyboard';
 import { Logo } from './logo';
 import { Txt } from './text';
 import { BRAND, colors, fonts } from './theme';
@@ -13,6 +14,10 @@ export function AppHeader({ subtitle, back = false }: { subtitle?: string; back?
   const router = useRouter();
   const { user } = useAuth();
   const initial = user?.name?.trim()?.[0]?.toUpperCase() ?? '?';
+  const typing = useKeyboardOpen();
+
+  // On the tabs the brand gives its room to the screen while typing; pushed screens keep "Volver".
+  if (typing && !back) return <View style={{ height: insets.top, backgroundColor: colors.primary }} />;
 
   return (
     <View style={[styles.wrap, { paddingTop: insets.top + 10 }]}>

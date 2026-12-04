@@ -4,6 +4,7 @@ import { useRouter, type Href } from 'expo-router';
 import { memo, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, Platform, Pressable, ScrollView, SectionList, StyleSheet, View } from 'react-native';
 import type { ListItem } from '@/lib/api';
+import { keepKeyboard, useKeyboardOpen } from '@/lib/keyboard';
 import { useListStore } from '@/lib/list-store';
 import { useSettings } from '@/lib/settings';
 import { ConfirmDialog } from '@/ui/confirm-dialog';
@@ -32,6 +33,7 @@ export default function ListaScreen() {
   const [dialog, setDialog] = useState<ListDialog>({ kind: 'none' });
   const closeDialog = () => setDialog({ kind: 'none' });
   const { settings, setSetting } = useSettings();
+  const typing = useKeyboardOpen();
 
   // "Devolver todo" / "Vaciar carrito": ask first unless the user ticked "No volver a mostrar esto".
   const runBulk = (action: 'restore' | 'clear') => {
@@ -115,7 +117,12 @@ export default function ListaScreen() {
         }}
       />
       <View style={styles.top}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.lists}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={styles.lists}
+        >
           {lists.map((l) => {
             const active = l.id === activeId;
             return (
@@ -152,6 +159,7 @@ export default function ListaScreen() {
               onBlur={() => !newName.trim() && setNewName(null)}
               placeholder="Nombre"
               accessibilityLabel="Nombre de la lista nueva"
+              returnKeyType="done"
               style={styles.newField}
               inputStyle={styles.newInput}
               trailing={
@@ -174,6 +182,7 @@ export default function ListaScreen() {
             returnKeyType="done"
           />
           <Pressable
+            {...keepKeyboard}
             onPress={addQuick}
             style={({ pressed }) => [styles.quickBtn, !quick.trim() && { opacity: 0.4 }, pressed && { transform: [{ scale: 0.92 }] }]}
             accessibilityLabel="Añadir"
@@ -189,6 +198,7 @@ export default function ListaScreen() {
       <SectionList
         // A web scrollbar would narrow the list and shift it left of the header.
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
         sections={sections}
         keyExtractor={(i) => i.id}
         contentContainerStyle={styles.content}
@@ -227,7 +237,7 @@ export default function ListaScreen() {
         }
       />
 
-      {items.length > 0 && (
+      {items.length > 0 && !typing && (
         <View style={styles.footer}>
           <View>
             <Txt variant="caption">Por comprar</Txt>

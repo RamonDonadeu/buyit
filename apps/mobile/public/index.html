@@ -3,8 +3,9 @@
   <head>
     <meta charset="utf-8" />
     <meta http-equiv="X-UA-Compatible" content="IE=edge" />
-    <!-- viewport-fit=cover lets the app draw under the notch; safe-area insets pad the content. -->
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <!-- viewport-fit=cover lets the app draw under the notch; safe-area insets pad the content.
+         interactive-widget makes Android shrink the layout under the keyboard (iOS: lib/keyboard.web.ts). -->
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
     <title>%WEB_TITLE%</title>
     <meta name="description" content="Tu lista de la compra compartida, con precios y ofertas de tus supermercados." />
     <link rel="manifest" href="/manifest.webmanifest" />

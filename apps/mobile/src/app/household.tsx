@@ -1,8 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { useEffect, useRef, useState, type ComponentRef } from 'react';
+import { Platform, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { ApiError, api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { keepKeyboard, keyboardGroup, useKeyboardOpen } from '@/lib/keyboard';
 import { useSettings } from '@/lib/settings';
 import { usePolling } from '@/lib/use-polling';
 import { AppHeader } from '@/ui/app-header';
@@ -23,6 +24,16 @@ export default function HouseholdScreen() {
   const [size, setSizeLocal] = useState<number | null>(null);
   const home = households?.[0];
   const shownSize = size ?? home?.size ?? 2;
+  const typing = useKeyboardOpen();
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  const joinCardY = useRef(0);
+  const [typingCode, setTypingCode] = useState(false);
+  const joining = useRef(false);
+
+  // Native scroll views do not follow the focused field on their own (web: lib/keyboard.web.ts).
+  useEffect(() => {
+    if (Platform.OS !== 'web' && typing && typingCode) scroll.current?.scrollTo({ y: joinCardY.current });
+  }, [typing, typingCode]);
 
   const setSize = async (n: number) => {
     if (!home || n < 1 || n > 30) return;
@@ -39,6 +50,8 @@ export default function HouseholdScreen() {
   };
 
   const join = async () => {
+    if (!code.trim() || joining.current) return;
+    joining.current = true;
     setMessage(null);
     try {
       await api.joinHousehold(code.trim());
@@ -47,13 +60,20 @@ export default function HouseholdScreen() {
       refresh();
     } catch (e) {
       setMessage(e instanceof ApiError && e.code === 'invalid_code' ? 'Código no válido o caducado' : 'No se pudo unir');
+    } finally {
+      joining.current = false;
     }
   };
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <AppHeader subtitle="Perfil y familia" back />
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        ref={scroll}
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+      >
         <View style={[styles.card, styles.profile]}>
           <View style={styles.avatar}>
             <Txt style={styles.avatarText}>{user?.name?.[0]?.toUpperCase()}</Txt>
@@ -109,17 +129,35 @@ export default function HouseholdScreen() {
           )}
         </View>
 
-        <View style={styles.card}>
+        <View
+          {...keyboardGroup}
+          style={styles.card}
+          onLayout={(e) => {
+            joinCardY.current = e.nativeEvent.layout.y;
+          }}
+        >
           <Txt variant="caption" style={styles.kicker}>UNIRME CON UN CÓDIGO</Txt>
           <TextField
             inputStyle={styles.codeInput}
             placeholder="Código de 8 letras"
             accessibilityLabel="Código de invitación"
             autoCapitalize="characters"
+            autoCorrect={false}
+            autoComplete="off"
             value={code}
             onChangeText={setCode}
+            returnKeyType="go"
+            onSubmitEditing={join}
+            onFocus={() => setTypingCode(true)}
+            onBlur={() => setTypingCode(false)}
           />
-          <Pressable style={[styles.button, !code.trim() && { opacity: 0.4 }]} disabled={!code.trim()} onPress={join}>
+          <Pressable
+            {...keepKeyboard}
+            style={[styles.button, !code.trim() && { opacity: 0.4 }]}
+            disabled={!code.trim()}
+            onPress={join}
+            accessibilityRole="button"
+          >
             <Txt style={styles.buttonText}>Unirme</Txt>
           </Pressable>
           {message && <Txt variant="caption">{message}</Txt>}
