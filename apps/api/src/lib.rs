@@ -10,4 +10,5 @@ pub mod ingest;
 pub mod logging;
 pub mod numfmt;
 pub mod routes;
+pub mod search;
 pub mod validate;

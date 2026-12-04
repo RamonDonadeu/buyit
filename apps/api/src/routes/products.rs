@@ -5,7 +5,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Serialize;
 use serde_json::json;
-use sqlx::{Postgres, QueryBuilder};
+use sqlx::{PgPool, Postgres, QueryBuilder};
 use uuid::Uuid;
 
 use crate::auth::MaybeUser;
@@ -13,6 +13,7 @@ use crate::collate::es_cmp;
 use crate::error::{ApiError, ApiResult};
 use crate::http::{no_content, query_map, AppState, JsonBody};
 use crate::numfmt::js_number;
+use crate::search::{self, Term};
 use crate::validate::{check_int, invalid, issue, js_len, js_trim, path_uuid};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -95,18 +96,6 @@ fn diet_sql(diet: Option<Diet>) -> &'static str {
         Some(Diet::Vegetarian) => " and not p.not_vegetarian",
         None => "",
     }
-}
-
-/// Escape LIKE wildcards in user input.
-fn escape_like(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        if matches!(c, '\\' | '%' | '_') {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out
 }
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -196,14 +185,76 @@ struct ProductHit {
     is_favorite: bool,
 }
 
-/// Accent- and case-insensitive search (every word must appear in the name, trigram-indexed).
-/// Ordering: alphabetical (accent-insensitive), names starting with a number last, with the
-/// user's (matching) favorites first. Offers are ordered by store, then biggest discount.
+const NAME: &str = "f_unaccent(lower(p.name))";
+/// Trigram similarity from which a long word that is nowhere in the catalog is taken for a name's.
+const SIMILAR_ENOUGH: f32 = 0.5;
+const MIN_SIMILARITY_LENGTH: usize = 7;
+
+struct Word {
+    term: Term,
+    /// False when no product at all matches the word as written: it is then taken for a typo.
+    known: bool,
+}
+
+async fn look_up(db: &PgPool, q: &str) -> Result<Vec<Word>, sqlx::Error> {
+    let mut words = Vec::new();
+    for term in search::terms(q) {
+        let known = sqlx::query_scalar("select exists(select 1 from products p where p.available and f_unaccent(lower(p.name)) ~ $1)")
+            .bind(&term.exact)
+            .fetch_one(db)
+            .await?;
+        words.push(Word { term, known });
+    }
+    Ok(words)
+}
+
+/// How far a product is from what was typed, lower first. For the first word: 0 the name starts
+/// with it, 1 it is a whole word later, 2 the name starts with a longer word, 3 a longer word
+/// later. Typo matches come after all of those.
+fn push_relevance(qb: &mut QueryBuilder<Postgres>, words: &[Word]) {
+    qb.push("0");
+    for (i, Word { term, known }) in words.iter().enumerate() {
+        if !known {
+            match term.typo_start.as_ref().filter(|_| i == 0) {
+                Some(start) => qb.push(format!(" + case when {NAME} ~ ")).push_bind(start.clone()).push(" then 10 else 11 end"),
+                None => qb.push(" + 11"),
+            };
+            continue;
+        }
+        qb.push(" + case");
+        if i == 0 {
+            qb.push(format!(" when {NAME} ~ ")).push_bind(term.whole_start.clone()).push(" then 0");
+        }
+        qb.push(format!(" when {NAME} ~ ")).push_bind(term.whole.clone()).push(" then 1");
+        if i == 0 {
+            qb.push(format!(" when {NAME} ~ ")).push_bind(term.prefix_start.clone()).push(" then 2");
+        }
+        qb.push(" else 3 end");
+    }
+}
+
+fn push_match(qb: &mut QueryBuilder<Postgres>, Word { term, known }: &Word) {
+    let Some(typo) = term.typo.as_ref().filter(|_| !known) else {
+        qb.push(format!(" and {NAME} ~ ")).push_bind(term.exact.clone());
+        return;
+    };
+    qb.push(format!(" and ({NAME} ~ ")).push_bind(typo.clone());
+    if term.word.chars().count() >= MIN_SIMILARITY_LENGTH {
+        qb.push(" or word_similarity(").push_bind(term.word.clone()).push(format!(", {NAME}) >= ")).push_bind(SIMILAR_ENOUGH);
+    }
+    qb.push(")");
+}
+
+/// Accent- and case-insensitive search: every word must start a word of the name, allowing Spanish
+/// plurals, the synonyms in `search/synonyms.txt` and, for words found nowhere, a typo.
+/// With search text, results are ordered by relevance (see `push_relevance`); without it,
+/// alphabetically (names starting with a number last). The user's matching favorites come first.
+/// Offers are ordered by store, then relevance, then biggest discount.
 /// Fetches limit+1 rows to tell the client whether there is another page.
 pub async fn search(State(s): State<AppState>, user: MaybeUser, RawQuery(raw): RawQuery) -> ApiResult<Response> {
     let uid = user.require()?;
     let p = parse_search(&query_map(raw.as_deref()))?;
-    let words: Vec<&str> = p.q.split_whitespace().take(6).collect();
+    let words = look_up(&s.db, &p.q).await?;
 
     let mut qb = QueryBuilder::<Postgres>::new(
         "with m as (
@@ -216,17 +267,9 @@ pub async fn search(State(s): State<AppState>, user: MaybeUser, RawQuery(raw): R
                   (f.product_id is not null) as is_fav,
                   ",
     );
-    if let Some(first) = words.first() {
-        qb.push("((f_unaccent(lower(p.name)) like f_unaccent(lower(")
-            .push_bind(format!("{}%", escape_like(first)))
-            .push(")))::int + similarity(f_unaccent(lower(p.name)), f_unaccent(lower(")
-            .push_bind(p.q.clone())
-            .push("))))");
-    } else {
-        qb.push("0");
-    }
+    push_relevance(&mut qb, &words);
     qb.push(
-        " as score
+        " as relevance
            from products p
            join stores s on s.id = p.store_id
            left join favorites f on f.product_id = p.id and f.user_id = ",
@@ -234,7 +277,7 @@ pub async fn search(State(s): State<AppState>, user: MaybeUser, RawQuery(raw): R
     .push_bind(uid)
     .push(" where p.available");
     for w in &words {
-        qb.push(" and f_unaccent(lower(p.name)) like f_unaccent(lower(").push_bind(format!("%{}%", escape_like(w))).push("))");
+        push_match(&mut qb, w);
     }
     if !p.stores.is_empty() {
         qb.push(" and p.store_id = any(").push_bind(p.stores.clone()).push(")");
@@ -260,9 +303,10 @@ pub async fn search(State(s): State<AppState>, user: MaybeUser, RawQuery(raw): R
          from m order by ",
     );
     if p.offers {
-        qb.push(if words.is_empty() { "store_name, discount desc, name, id" } else { "store_name, score desc, discount desc, name, id" });
+        qb.push("store_name, relevance, discount desc, name, id");
     } else {
-        qb.push("is_fav desc, starts_with_digit, sort_name, id"); // favorites first, then A→Z
+        // Without search text every relevance is 0, which leaves A→Z.
+        qb.push("is_fav desc, relevance, starts_with_digit, sort_name, id");
     }
     qb.push(" limit ").push_bind(p.limit + 1).push(" offset ").push_bind(p.offset);
 
@@ -342,10 +386,5 @@ mod tests {
         assert!(parse_search(&q(&[("favorites", "yes")])).is_err());
         assert!(parse_search(&q(&[("diet", "keto")])).is_err());
         assert_eq!(parse_search(&q(&[("limit", " 60 ")])).unwrap().limit, 60);
-    }
-
-    #[test]
-    fn escapes_like_wildcards() {
-        assert_eq!(escape_like(r"50%_a\b"), r"50\%\_a\\b");
     }
 }

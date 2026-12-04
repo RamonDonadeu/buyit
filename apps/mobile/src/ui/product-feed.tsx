@@ -33,7 +33,8 @@ interface Props {
 }
 
 /**
- * Paged product list (30 at a time, more on scroll), A→Z with the user's favorites first.
+ * Paged product list (30 at a time, more on scroll): by relevance when searching, A→Z otherwise,
+ * with the user's favorites first.
  * Loading, end-of-list and errors follow the explicit machine in lib/machines/paged-list.ts.
  */
 export function ProductFeed({ q, stores, favoritesOnly = false, offersOnly = false, cat1, cat2, reloadKey = 0, showStore = false, empty }: Props) {
@@ -80,7 +81,7 @@ export function ProductFeed({ q, stores, favoritesOnly = false, offersOnly = fal
   const results = feed.items;
   const loading = feed.phase === 'loadingFirst' || feed.phase === 'loadingMore';
 
-  // Results come A→Z with no grouping. Headers only where the order has sections:
+  // The API sends results already ordered. Headers only where the order has sections:
   // offers (by store), and favorites (always first, with or without search text) followed by the rest.
   const rows = useMemo(() => {
     const hasFavs = !favoritesOnly && !offersOnly && results.some((p) => p.isFavorite);
