@@ -1,4 +1,4 @@
-# Lista de la compra
+# Buy It
 
 App móvil (Expo / React Native, también web) + API propia (Rust: axum + Postgres).
 

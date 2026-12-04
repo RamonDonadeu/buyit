@@ -65,7 +65,7 @@ Screenshots: [360 px screens](design-review/screens-360.jpg),
 ## Already tracked elsewhere (not filed again)
 
 - Registration errors next to their field, confirmation fields: LC-6.
-- The "Cesta" name still shown everywhere: LC-5.
+- The previous app name still shown everywhere: LC-5.
 - Items without a picture not aligned with the others: LC-8.
 - Manual refresh and polling: LC-2. Offline changes: LC-3.
 - "leche" listing "Arroz con leche" first: LC-13.

@@ -1,4 +1,4 @@
-//! Cesta API: auth, households, shared lists, product search and supermarket catalog ingestion.
+//! Buy It API: auth, households, shared lists, product search and supermarket catalog ingestion.
 
 pub mod auth;
 pub mod collate;

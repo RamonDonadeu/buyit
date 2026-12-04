@@ -1,4 +1,4 @@
-# Cesta — lista de la compra
+# Buy It
 
 Monorepo: `apps/api` (Rust: axum + sqlx + Postgres, its own Cargo project, not an npm workspace)
 and `apps/mobile` (Expo / React Native, also web; the only npm workspace). Product notes and plans:

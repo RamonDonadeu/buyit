@@ -5,7 +5,7 @@
 - [x] Ingestor de Mercadona (productos + historial de precios)
 - [x] Listas de la compra compartidas (grupo/household → listas → items), con código de invitación
 - [x] Buscador de productos (Postgres `pg_trgm` + `unaccent`; Meilisearch si no basta)
-- [x] Identidad visual "Cesta" (verde albahaca + mandarina, Nunito) y menú: Lista, Buscar, Favoritos, Menú, Recetas
+- [x] Identidad visual de Buy It (verde albahaca + mandarina, Nunito) y menú: Lista, Buscar, Favoritos, Menú, Recetas
 - [x] Buscar: filtro por supermercado (uno, varios o todos), 30 resultados por página con scroll infinito,
       cantidades de la lista activa visibles en cada producto, agrupado por tipo de producto
 - [x] Favoritos (por usuario): deslizar o tocar la estrella; salen primero en Buscar y tienen su pantalla
