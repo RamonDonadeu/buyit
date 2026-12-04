@@ -68,8 +68,13 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
 
   return (
     <ScrollView
-      // Once the content is no longer centred it starts at the top, under the notch on native.
-      contentContainerStyle={[styles.container, typing && [styles.containerTyping, { paddingTop: insets.top + 12 }]]}
+      // Content taller than the screen starts at its very top, so centring alone cannot clear the notch.
+      contentContainerStyle={[
+        styles.container,
+        typing
+          ? [styles.containerTyping, { paddingTop: insets.top + 12 }]
+          : { paddingTop: insets.top + 24, paddingBottom: insets.bottom + 24 },
+      ]}
       keyboardShouldPersistTaps="handled"
     >
       {/* The brand makes room for the form while the keyboard is on screen. */}
