@@ -24,6 +24,7 @@ union of states, a pure transition function, and tests. Rules:
 | Lista dialog | `none` / `deleteList` / `bulk(restore\|clear)` (one at a time) | `ListDialog` in `app/(tabs)/index.tsx` | — |
 | Web app install | `unsupported`, `waiting` → `available` → `prompting` → `installed`; `iosManual` | `lib/machines/pwa.ts`, used by `lib/pwa.tsx`, `ui/pwa-banner.tsx` | `pwa.test.ts` |
 | Web app update | `current` → `available` → `applying` (reload) | same | `pwa.test.ts` |
+| On-screen keyboard (web) | `closed` ⇄ `open` (with the area left to the app, none while pinch-zoomed) | `lib/machines/keyboard.ts`, used by `lib/keyboard.web.ts` | `keyboard.test.ts` |
 
 ### Session
 ```

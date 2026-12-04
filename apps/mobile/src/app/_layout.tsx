@@ -10,6 +10,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import { useEffect, useRef } from 'react';
 import { AuthProvider, useAuth } from '@/lib/auth';
 import { FavoritesProvider } from '@/lib/favorites';
+import { useViewportKeyboard } from '@/lib/keyboard';
 import { ListStoreProvider } from '@/lib/list-store';
 import { PwaProvider } from '@/lib/pwa';
 import { SettingsProvider } from '@/lib/settings';
@@ -63,6 +64,7 @@ function Routes() {
 }
 
 export default function RootLayout() {
+  useViewportKeyboard();
   return (
     <PwaProvider>
       <AuthProvider>
