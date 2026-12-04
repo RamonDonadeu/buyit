@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Switch, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { ApiError, api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useSettings } from '@/lib/settings';
@@ -10,6 +10,7 @@ import { DIET_LABEL } from '@/ui/diet-chip';
 import { InstallCard } from '@/ui/pwa-banner';
 import { tap } from '@/ui/qty-stepper';
 import { Txt } from '@/ui/text';
+import { TextField } from '@/ui/text-field';
 import { colors, fonts, radius, shadow } from '@/ui/theme';
 
 export default function HouseholdScreen() {
@@ -110,10 +111,10 @@ export default function HouseholdScreen() {
 
         <View style={styles.card}>
           <Txt variant="caption" style={styles.kicker}>UNIRME CON UN CÓDIGO</Txt>
-          <TextInput
-            style={styles.input}
+          <TextField
+            inputStyle={styles.codeInput}
             placeholder="Código de 8 letras"
-            placeholderTextColor={colors.faint}
+            accessibilityLabel="Código de invitación"
             autoCapitalize="characters"
             value={code}
             onChangeText={setCode}
@@ -226,17 +227,7 @@ const styles = StyleSheet.create({
   stepper: { flexDirection: 'row', alignItems: 'center', gap: 18 },
   stepBtn: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center' },
   size: { fontFamily: fonts.black, fontSize: 30, minWidth: 36, textAlign: 'center', color: colors.text },
-  input: {
-    height: 48,
-    borderWidth: 1.5,
-    borderColor: colors.border,
-    borderRadius: radius.md,
-    paddingHorizontal: 14,
-    fontFamily: fonts.bold,
-    fontSize: 16,
-    color: colors.text,
-    letterSpacing: 2,
-  },
+  codeInput: { fontFamily: fonts.bold, letterSpacing: 2 },
   button: { flexDirection: 'row', gap: 8, backgroundColor: colors.primary, borderRadius: radius.pill, height: 46, alignItems: 'center', justifyContent: 'center' },
   buttonText: { fontFamily: fonts.bold, color: colors.white, fontSize: 15 },
   code: { fontFamily: fonts.black, fontSize: 30, letterSpacing: 5, textAlign: 'center', color: colors.primaryDark },

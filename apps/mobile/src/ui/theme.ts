@@ -13,6 +13,7 @@ export const colors = {
   muted: '#6B756F',
   faint: '#A3ABA6',
   border: '#E7E2D8',
+  focusHalo: 'rgba(31, 122, 77, 0.22)',
   danger: '#C2410C',
   white: '#FFFFFF',
 };

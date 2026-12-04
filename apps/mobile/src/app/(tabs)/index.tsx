@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { useRouter, type Href } from 'expo-router';
 import { memo, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, Platform, Pressable, ScrollView, SectionList, StyleSheet, TextInput, View } from 'react-native';
+import { ActivityIndicator, Animated, Platform, Pressable, ScrollView, SectionList, StyleSheet, View } from 'react-native';
 import type { ListItem } from '@/lib/api';
 import { useListStore } from '@/lib/list-store';
 import { useSettings } from '@/lib/settings';
@@ -11,6 +11,7 @@ import { EmptyState } from '@/ui/empty-state';
 import { RetryButton } from '@/ui/retry-button';
 import { QtyStepper, tap } from '@/ui/qty-stepper';
 import { Txt } from '@/ui/text';
+import { TextField } from '@/ui/text-field';
 import { colors, euro, fonts, radius, shadow } from '@/ui/theme';
 
 const lineTotal = (i: ListItem) => (i.product?.price ? Number(i.product.price) * i.quantity : 0);
@@ -143,29 +144,30 @@ export default function ListaScreen() {
               <Txt style={[styles.listChipText, { color: colors.primary }]}>Nueva lista</Txt>
             </Pressable>
           ) : (
-            <View style={[styles.listChip, styles.newChip, { paddingRight: 4 }]}>
-              <TextInput
-                autoFocus
-                value={newName}
-                onChangeText={setNewName}
-                onSubmitEditing={createList}
-                onBlur={() => !newName.trim() && setNewName(null)}
-                placeholder="Nombre"
-                placeholderTextColor={colors.faint}
-                style={styles.newInput}
-              />
-              <Pressable onPress={createList} style={styles.newOk} accessibilityLabel="Crear lista">
-                <Ionicons name="checkmark" size={16} color={colors.white} />
-              </Pressable>
-            </View>
+            <TextField
+              autoFocus
+              value={newName}
+              onChangeText={setNewName}
+              onSubmitEditing={createList}
+              onBlur={() => !newName.trim() && setNewName(null)}
+              placeholder="Nombre"
+              accessibilityLabel="Nombre de la lista nueva"
+              style={styles.newField}
+              inputStyle={styles.newInput}
+              trailing={
+                <Pressable onPress={createList} style={styles.newOk} accessibilityRole="button" accessibilityLabel="Crear lista">
+                  <Ionicons name="checkmark" size={16} color={colors.white} />
+                </Pressable>
+              }
+            />
           )}
         </ScrollView>
 
         <View style={styles.quick}>
-          <TextInput
-            style={styles.quickInput}
+          <TextField
+            style={styles.quickField}
             placeholder="Añade algo rápido: pan, pilas…"
-            placeholderTextColor={colors.faint}
+            accessibilityLabel="Añadir algo rápido a la lista"
             value={quick}
             onChangeText={setQuick}
             onSubmitEditing={addQuick}
@@ -294,8 +296,9 @@ const Row = memo(function Row({
 });
 
 const styles = StyleSheet.create({
-  top: { paddingTop: 14, gap: 12, width: '100%', maxWidth: 720, alignSelf: 'center' },
-  lists: { gap: 8, paddingHorizontal: 16 },
+  top: { paddingTop: 11, gap: 9, width: '100%', maxWidth: 720, alignSelf: 'center' },
+  // The vertical padding keeps the focus ring of the new list field from being clipped.
+  lists: { gap: 8, paddingHorizontal: 16, paddingVertical: 3 },
   listChip: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -319,21 +322,20 @@ const styles = StyleSheet.create({
   },
   listChipText: { fontFamily: fonts.bold, fontSize: 14, color: colors.text },
   newChip: { borderStyle: 'dashed', borderColor: colors.primary },
-  newInput: { fontFamily: fonts.semibold, fontSize: 14, minWidth: 110, color: colors.text, height: '100%' },
+  newField: {
+    height: 36,
+    minHeight: 36,
+    gap: 4,
+    paddingLeft: 14,
+    paddingRight: 2,
+    borderRadius: radius.pill,
+    borderStyle: 'dashed',
+    borderColor: colors.primary,
+  },
+  newInput: { flexGrow: 0, flexBasis: 'auto', width: 140 },
   newOk: { width: 28, height: 28, borderRadius: 14, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
   quick: { flexDirection: 'row', gap: 8, paddingHorizontal: 16 },
-  quickInput: {
-    flex: 1,
-    height: 48,
-    backgroundColor: colors.surface,
-    borderRadius: radius.md,
-    borderWidth: 1.5,
-    borderColor: colors.border,
-    paddingHorizontal: 14,
-    fontFamily: fonts.semibold,
-    fontSize: 16,
-    color: colors.text,
-  },
+  quickField: { flex: 1 },
   quickBtn: { width: 48, height: 48, borderRadius: radius.md, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
   searchBtn: {
     width: 48,

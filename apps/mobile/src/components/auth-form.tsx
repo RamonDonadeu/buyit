@@ -8,12 +8,12 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { Logo } from '@/ui/logo';
+import { TextField } from '@/ui/text-field';
 import { BRAND, colors, fonts, radius } from '@/ui/theme';
 import { GoogleButton, googleConfigured } from './google-button';
 
@@ -62,28 +62,28 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
         <Text style={styles.title}>{register ? 'Crear cuenta' : 'Iniciar sesión'}</Text>
 
         {register && (
-          <TextInput
-            style={styles.input}
+          <TextField
+            style={styles.field}
             placeholder="Nombre"
-            placeholderTextColor={colors.faint}
+            accessibilityLabel="Nombre"
             value={name}
             onChangeText={setName}
           />
         )}
-        <TextInput
-          style={styles.input}
+        <TextField
+          style={styles.field}
           placeholder="Email"
-          placeholderTextColor={colors.faint}
+          accessibilityLabel="Email"
           autoCapitalize="none"
           autoComplete="email"
           keyboardType="email-address"
           value={email}
           onChangeText={setEmail}
         />
-        <TextInput
-          style={styles.input}
+        <TextField
+          style={styles.field}
           placeholder="Contraseña"
-          placeholderTextColor={colors.faint}
+          accessibilityLabel="Contraseña"
           secureTextEntry
           autoComplete={register ? 'new-password' : 'current-password'}
           value={password}
@@ -118,16 +118,7 @@ const styles = StyleSheet.create({
   wordmark: { fontFamily: fonts.black, fontSize: 40, color: colors.primary, letterSpacing: -0.8 },
   tagline: { fontFamily: fonts.semibold, fontSize: 15, color: colors.muted },
   title: { fontFamily: fonts.black, fontSize: 22, color: colors.text, marginBottom: 2 },
-  input: {
-    backgroundColor: colors.surface,
-    borderWidth: 1.5,
-    borderColor: colors.border,
-    borderRadius: radius.md,
-    padding: 14,
-    fontSize: 16,
-    fontFamily: fonts.semibold,
-    color: colors.text,
-  },
+  field: { minHeight: 52 },
   primary: { backgroundColor: colors.primary, borderRadius: radius.pill, height: 50, alignItems: 'center', justifyContent: 'center' },
   primaryText: { color: colors.white, fontSize: 16, fontFamily: fonts.bold },
   error: { color: colors.danger, fontFamily: fonts.semibold },
