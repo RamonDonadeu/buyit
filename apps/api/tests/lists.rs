@@ -2,6 +2,8 @@
 
 mod common;
 
+use std::collections::BTreeSet;
+
 use axum::http::StatusCode;
 use common::TestApp;
 use regex::Regex;
@@ -197,12 +199,103 @@ fn is_sorted(names: &[String]) -> bool {
     names.windows(2).all(|w| key(&w[0]) <= key(&w[1]))
 }
 
+fn name_words(name: &str) -> Vec<String> {
+    norm(name).split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect()
+}
+
+/// The relevance of a name for a one-word search, mirroring the order the API promises.
+fn tier(name: &str, whole: &[&str]) -> u8 {
+    let words = name_words(name);
+    let is_whole = |w: &String| whole.contains(&w.as_str());
+    let first = words.first().unwrap();
+    match () {
+        _ if is_whole(first) => 0,
+        _ if words.iter().any(is_whole) => 1,
+        _ if first.starts_with(whole[0]) => 2,
+        _ => 3,
+    }
+}
+
+/// Every result of a search, following the pages.
+async fn all_results(app: &TestApp, token: &str, query: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut offset = Some(0);
+    while let Some(o) = offset {
+        let page = app.get(&format!("/products/search?{query}&limit=60&offset={o}"), token).await.body;
+        out.extend(ids(&page).into_iter().zip(names(&page)));
+        offset = page["nextOffset"].as_i64();
+    }
+    out
+}
+
+fn id_set(results: &[(String, String)]) -> BTreeSet<String> {
+    results.iter().map(|(id, _)| id.clone()).collect()
+}
+
 #[tokio::test]
-async fn sorts_results_alphabetically_with_matching_favorites_first_on_a_text_search() {
+async fn ranks_names_starting_with_the_term_then_whole_words_then_longer_words() {
+    let app = TestApp::new().await;
+    let h = app.signup("Relevante").await;
+    for (q, whole) in [("leche", ["leche", "leches"]), ("pan", ["pan", "panes"])] {
+        let results = all_results(&app, &h, &format!("q={q}")).await;
+        let tiers: Vec<u8> = results.iter().map(|(_, n)| tier(n, &whole)).collect();
+        assert!(tiers.windows(2).all(|w| w[0] <= w[1]), "{q}: {:?}", &results[..10]);
+        assert_eq!(tiers[0], 0, "{q}: {:?}", results[0]);
+        assert!(results.iter().all(|(_, n)| name_words(n).iter().any(|w| w.starts_with(q))), "{q} matched inside a word");
+        assert_eq!(id_set(&results).len(), results.len(), "{q}: a product was repeated across pages");
+    }
+}
+
+#[tokio::test]
+async fn finds_the_same_products_in_singular_and_plural() {
+    let app = TestApp::new().await;
+    let h = app.signup("Plural").await;
+    for (singular, plural) in [("tomate", "tomates"), ("lim%C3%B3n", "limones")] {
+        let one = id_set(&all_results(&app, &h, &format!("q={singular}")).await);
+        let many = id_set(&all_results(&app, &h, &format!("q={plural}")).await);
+        assert!(!one.is_empty());
+        assert_eq!(one, many, "{singular} / {plural}");
+    }
+}
+
+#[tokio::test]
+async fn includes_the_products_of_a_synonym() {
+    let app = TestApp::new().await;
+    let h = app.signup("Sinonimo").await;
+    for (typed, other) in [("beicon", "bacon"), ("bacon", "beicon"), ("yogurt", "yogur"), ("yogur", "yogurt"), ("papa", "patata")] {
+        let found = id_set(&all_results(&app, &h, &format!("q={typed}")).await);
+        let plural = format!("{other}s");
+        let of_other = all_results(&app, &h, &format!("q={other}")).await;
+        for (id, name) in of_other.iter().filter(|(_, n)| name_words(n).iter().any(|w| w == other || *w == plural)) {
+            assert!(found.contains(id), "{typed} misses {name}");
+        }
+    }
+    assert!(!all_results(&app, &h, "q=beicon").await.is_empty());
+}
+
+#[tokio::test]
+async fn forgives_a_typo_only_for_words_that_match_nothing() {
+    let app = TestApp::new().await;
+    let h = app.signup("Dedos").await;
+    let typo = names(&app.get("/products/search?q=lehce&limit=60", &h).await.body);
+    assert!(!typo.is_empty());
+    assert!(typo.iter().all(|n| name_words(n).iter().any(|w| w == "leche" || w == "leches")), "{typo:?}");
+    assert!(name_words(&typo[0])[0].starts_with("leche"), "{typo:?}");
+    // A word the catalog has is never "corrected": no "bollo" when looking for "pollo".
+    let known = all_results(&app, &h, "q=pollo").await;
+    assert!(known.iter().all(|(_, n)| name_words(n).iter().any(|w| w.starts_with("pollo"))));
+    let short = app.get("/products/search?q=xqz", &h).await.body;
+    assert_eq!(short["items"], json!([]));
+    // The longest query allowed, as one word that looks like a plural.
+    let long = app.get(&format!("/products/search?q={}ces", "abcdefghij".repeat(9)), &h).await;
+    assert_eq!((long.status, &long.body["items"]), (StatusCode::OK, &json!([])));
+}
+
+#[tokio::test]
+async fn ranks_matching_favorites_first_and_browses_alphabetically() {
     let app = TestApp::new().await;
     let h = app.signup("Fan").await;
     let page = app.get("/products/search?q=leche", &h).await.body;
-    assert!(is_sorted(&names(&page)), "{:?}", names(&page));
     let browse = app.get("/products/search", &h).await.body;
     assert!(is_sorted(&names(&browse)), "{:?}", names(&browse));
 
@@ -210,6 +303,7 @@ async fn sorts_results_alphabetically_with_matching_favorites_first_on_a_text_se
     assert_eq!(app.call("PUT", &format!("/favorites/{last}"), Some(&h), None).await.status, StatusCode::NO_CONTENT);
     let again = app.get("/products/search?q=leche", &h).await.body;
     assert_eq!(again["items"][0]["id"], last.as_str());
+    assert_eq!(names(&again)[1], names(&page)[0], "the rest keeps its relevance order");
     assert_eq!(again["items"][0]["isFavorite"], true);
     // Opening Buscar with no text also starts with the favorites.
     let opened = app.get("/products/search", &h).await.body;
@@ -243,6 +337,16 @@ async fn lists_offers_grouped_by_store_biggest_discount_first() {
         assert!(num(&p["regularPrice"]) > num(&p["price"]));
         if i > 0 && items[i - 1]["storeName"] == p["storeName"] {
             assert!(pct(&items[i - 1]) >= pct(p) - 1e-9);
+        }
+    }
+    // Searching inside the offers keeps the stores together and ranks by relevance in each.
+    let found = app.get("/products/search?offers=1&q=leche&limit=60", &h).await.body;
+    let found = found["items"].as_array().unwrap();
+    for w in found.windows(2) {
+        assert!(w[0]["storeName"].as_str() <= w[1]["storeName"].as_str());
+        if w[0]["storeName"] == w[1]["storeName"] {
+            let t = |p: &Value| tier(p["name"].as_str().unwrap(), &["leche", "leches"]);
+            assert!(t(&w[0]) <= t(&w[1]), "{} before {}", w[0]["name"], w[1]["name"]);
         }
     }
     // Non-offer search results carry regularPrice only when discounted.
