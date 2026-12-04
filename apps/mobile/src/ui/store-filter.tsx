@@ -47,7 +47,12 @@ export function StoreChips({
   leading?: ReactNode;
 }) {
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      keyboardShouldPersistTaps="handled"
+      contentContainerStyle={styles.chips}
+    >
       {leading}
       {leading ? <View style={styles.divider} /> : null}
       <Chip label="Todos" active={selected.length === 0} onPress={() => onToggle(null)} />
