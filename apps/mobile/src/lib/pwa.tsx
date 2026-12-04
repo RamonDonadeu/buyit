@@ -18,7 +18,7 @@ interface InstallPromptEvent extends Event {
 declare global {
   interface Window {
     /** Set by the inline script in public/index.html, which runs before the bundle loads. */
-    __cestaInstallPrompt?: InstallPromptEvent | null;
+    __buyItInstallPrompt?: InstallPromptEvent | null;
   }
 }
 
@@ -75,14 +75,14 @@ export function PwaProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!isWeb) return;
     const onPrompt = () => {
-      if (window.__cestaInstallPrompt) dispatchInstall({ type: 'PROMPT_READY' });
+      if (window.__buyItInstallPrompt) dispatchInstall({ type: 'PROMPT_READY' });
     };
     const onInstalled = () => dispatchInstall({ type: 'INSTALLED' });
     onPrompt();
-    window.addEventListener('cesta:installprompt', onPrompt);
+    window.addEventListener('buyit:installprompt', onPrompt);
     window.addEventListener('appinstalled', onInstalled);
     return () => {
-      window.removeEventListener('cesta:installprompt', onPrompt);
+      window.removeEventListener('buyit:installprompt', onPrompt);
       window.removeEventListener('appinstalled', onInstalled);
     };
   }, []);
@@ -134,9 +134,9 @@ export function PwaProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const promptInstall = useCallback(() => {
-    const event = window.__cestaInstallPrompt;
+    const event = window.__buyItInstallPrompt;
     if (!event || install.kind !== 'available') return;
-    window.__cestaInstallPrompt = null;
+    window.__buyItInstallPrompt = null;
     dispatchInstall({ type: 'PROMPT' });
     event
       .prompt()
