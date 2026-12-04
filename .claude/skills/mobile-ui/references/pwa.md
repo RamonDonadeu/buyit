@@ -9,10 +9,11 @@ Files: `apps/mobile/public/index.html`, `public/manifest.webmanifest`,
 - Keep `width=device-width, initial-scale=1, viewport-fit=cover`. `viewport-fit=cover` lets the page
   draw under the notch, so everything pinned to an edge must add `env(safe-area-inset-*)` (through
   `useSafeAreaInsets()`) (https://webkit.org/blog/7929/designing-websites-for-iphone-x/).
-- Known defect (LC-14, `docs/DESIGN_REVIEW.md` F-01): `expo-router` mounts a web
-  `SafeAreaProvider` that always reports zero insets, so `useSafeAreaInsets()` does nothing in the
-  PWA until the app provides its own. Verify insets by measuring, not by reading the code; Chromium
-  can emulate them (`Emulation.setSafeAreaInsetsOverride`).
+- `expo-router` mounts a web `SafeAreaProvider` that always reports zero insets: the one in
+  `src/app/_layout.tsx` provides the real ones and must stay above everything that reads them.
+  Verify insets by measuring, not by reading the code; Chromium can emulate them
+  (`Emulation.setSafeAreaInsetsOverride`).
+- A custom tab bar `height` is the total height: add `insets.bottom` to `TAB_BAR_HEIGHT`.
 - Never add `maximum-scale` or `user-scalable=no` (WCAG 1.4.4).
 - The body does not scroll (`overflow: hidden`); each screen owns its scroller. Keep
   `overscroll-behavior: none` so pull gestures do not reload the app.
