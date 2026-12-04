@@ -19,8 +19,8 @@
       // Chrome fires this once, possibly before the app bundle has loaded: keep it for lib/pwa.tsx.
       window.addEventListener('beforeinstallprompt', function (event) {
         event.preventDefault();
-        window.__cestaInstallPrompt = event;
-        window.dispatchEvent(new Event('cesta:installprompt'));
+        window.__buyItInstallPrompt = event;
+        window.dispatchEvent(new Event('buyit:installprompt'));
       });
     </script>
     <style id="expo-reset">
