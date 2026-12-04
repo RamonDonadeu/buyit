@@ -13,6 +13,8 @@
 - [x] Segundo supermercado: Consum (API pública con EAN). Dia, Carrefour y Alcampo bloquean (403)
 - [x] Pestaña Ofertas: ofertas de Consum y bajadas de precio de Mercadona, por tienda y mayor descuento
 - [x] Buscar: orden alfabético sin agrupar; favoritos primero solo al buscar texto
+- [x] Búsqueda por relevancia, desde el inicio de palabra, con plurales, sinónimos
+      (`apps/api/src/search/synonyms.txt`) y tolerancia a erratas
 - [x] Actualización automática diaria de catálogos (06:00, configurable con INGEST_CRON)
 - [x] Dieta vegetariana / vegana (Perfil › Mi dieta): por categoría + palabras del nombre, orientativo
       (reglas en `apps/api/src/ingest/diet.rs`; se recalcula tras cada actualización)
