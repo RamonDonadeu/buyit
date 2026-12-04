@@ -1,5 +1,5 @@
-// Visual identity: "Cesta" — basil green + tangerine on a warm cream background.
-export const BRAND = 'Cesta';
+// Visual identity of Buy It: basil green + tangerine on a warm cream background.
+export const BRAND = 'Buy It';
 
 export const colors = {
   primary: '#1F7A4D',

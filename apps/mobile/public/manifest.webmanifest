@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "Cesta — lista de la compra",
-  "short_name": "Cesta",
+  "name": "Buy It",
+  "short_name": "Buy It",
   "description": "Tu lista de la compra compartida, con precios y ofertas de tus supermercados.",
   "lang": "es",
   "dir": "ltr",

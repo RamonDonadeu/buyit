@@ -6,7 +6,7 @@ import { useKeyboardOpen } from '@/lib/keyboard';
 import { usePwa } from '@/lib/pwa';
 import { Logo } from './logo';
 import { Txt } from './text';
-import { colors, fonts, radius, shadow } from './theme';
+import { BRAND, colors, fonts, radius, shadow } from './theme';
 
 const TAB_BAR_HEIGHT = 64;
 const MENU_STEPS = 'abre el menú del navegador y elige «Instalar aplicación» o «Añadir a pantalla de inicio».';
@@ -27,7 +27,7 @@ export function PwaBanner() {
     return (
       <View style={[styles.wrap, { bottom }]} accessibilityRole="alert">
         <Ionicons name="sparkles-outline" size={20} color={colors.accent} />
-        <Txt style={styles.text}>Hay una versión nueva de Cesta.</Txt>
+        <Txt style={styles.text}>Hay una versión nueva de {BRAND}.</Txt>
         <Pressable style={styles.action} onPress={applyUpdate} disabled={applying}>
           {applying ? (
             <ActivityIndicator color={colors.white} size="small" />
@@ -45,14 +45,14 @@ export function PwaBanner() {
       <Logo size={30} inverted />
       {install.kind === 'iosManual' ? (
         <Txt style={styles.text}>
-          Instala Cesta: toca <Ionicons name="share-outline" size={15} color={colors.white} /> Compartir y luego
+          Instala {BRAND}: toca <Ionicons name="share-outline" size={15} color={colors.white} /> Compartir y luego
           «Añadir a pantalla de inicio».
         </Txt>
       ) : install.kind === 'waiting' ? (
-        <Txt style={styles.text}>Instala Cesta: {MENU_STEPS}</Txt>
+        <Txt style={styles.text}>Instala {BRAND}: {MENU_STEPS}</Txt>
       ) : (
         <>
-          <Txt style={styles.text}>Instala Cesta y ábrela como una app.</Txt>
+          <Txt style={styles.text}>Instala {BRAND} y ábrela como una app.</Txt>
           <Pressable style={styles.action} onPress={promptInstall}>
             <Txt style={styles.actionText}>Instalar</Txt>
           </Pressable>
@@ -78,16 +78,16 @@ export function InstallCard() {
       {install.kind === 'iosManual' ? (
         <Txt variant="caption" style={styles.cardText}>
           En Safari, toca <Ionicons name="share-outline" size={14} color={colors.muted} /> Compartir y elige «Añadir a
-          pantalla de inicio». Cesta se abrirá a pantalla completa, como una app.
+          pantalla de inicio». {BRAND} se abrirá a pantalla completa, como una app.
         </Txt>
       ) : install.kind === 'waiting' ? (
         <Txt variant="caption" style={styles.cardText}>
-          Para instalar Cesta, {MENU_STEPS}
+          Para instalar {BRAND}, {MENU_STEPS}
         </Txt>
       ) : (
         <>
           <Txt variant="caption" style={styles.cardText}>
-            Añade Cesta a tu pantalla de inicio o escritorio para abrirla como una app.
+            Añade {BRAND} a tu pantalla de inicio o escritorio para abrirla como una app.
           </Txt>
           <Pressable
             style={[styles.cardButton, install.kind === 'prompting' && { opacity: 0.6 }]}
@@ -95,7 +95,7 @@ export function InstallCard() {
             disabled={install.kind === 'prompting'}
           >
             <Ionicons name="download-outline" size={18} color={colors.white} />
-            <Txt style={styles.actionText}>Instalar Cesta</Txt>
+            <Txt style={styles.actionText}>Instalar {BRAND}</Txt>
           </Pressable>
         </>
       )}
