@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Link, type Href } from 'expo-router';
 import { useCallback, useRef, useState, type RefObject } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { keepKeyboard, keyboardGroup, useKeyboardOpen } from '@/lib/keyboard';
@@ -39,6 +40,7 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
   const [showPassword, setShowPassword] = useState(false);
   const register = mode === 'register';
   const typing = useKeyboardOpen();
+  const insets = useSafeAreaInsets();
   const form = useRef<FormHandle>(null);
   const emailField = useRef<TextFieldHandle>(null);
   const passwordField = useRef<TextFieldHandle>(null);
@@ -65,7 +67,11 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
   const onGoogleError = useCallback((msg: string) => setError(msg), []);
 
   return (
-    <ScrollView contentContainerStyle={[styles.container, typing && styles.containerTyping]} keyboardShouldPersistTaps="handled">
+    <ScrollView
+      // Once the content is no longer centred it starts at the top, under the notch on native.
+      contentContainerStyle={[styles.container, typing && [styles.containerTyping, { paddingTop: insets.top + 12 }]]}
+      keyboardShouldPersistTaps="handled"
+    >
       {/* The brand makes room for the form while the keyboard is on screen. */}
       {!typing && (
         <View style={styles.brand}>
