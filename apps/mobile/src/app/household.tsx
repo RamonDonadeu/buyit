@@ -6,9 +6,11 @@ import { ApiError, api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { keepKeyboard, keyboardGroup, useKeyboardOpen } from '@/lib/keyboard';
 import { useSettings } from '@/lib/settings';
+import { useActiveHousehold } from '@/lib/use-active-household';
 import { usePolling } from '@/lib/use-polling';
 import { AppHeader } from '@/ui/app-header';
 import { DIET_LABEL } from '@/ui/diet-chip';
+import { PreferredStoreCard } from '@/ui/preferred-store-card';
 import { InstallCard } from '@/ui/pwa-banner';
 import { tap } from '@/ui/qty-stepper';
 import { Txt } from '@/ui/text';
@@ -24,6 +26,8 @@ export default function HouseholdScreen() {
   const [message, setMessage] = useState<string | null>(null);
   const [size, setSizeLocal] = useState<number | null>(null);
   const home = households?.[0];
+  const activeId = useActiveHousehold().id;
+  const shared = households?.find((h) => h.id === activeId) ?? home;
   const shownSize = size ?? home?.size ?? 2;
   const typing = useKeyboardOpen();
   const insets = useSafeAreaInsets();
@@ -116,6 +120,8 @@ export default function HouseholdScreen() {
             <Txt variant="caption">Se usa para calcular el coste del menú semanal para toda la familia.</Txt>
           </View>
         )}
+
+        {shared && <PreferredStoreCard key={shared.id} household={shared} onSaved={refresh} style={styles.card} />}
 
         <View style={styles.card}>
           <Txt variant="caption" style={styles.kicker}>COMPARTIR TUS LISTAS</Txt>

@@ -26,6 +26,7 @@ export interface Household {
   id: string;
   name: string;
   size: number;
+  preferredStoreId: string;
   role: string;
   members: { id: string; name: string; avatarUrl: string | null }[];
 }
@@ -222,7 +223,7 @@ export const api = {
   },
 
   households: () => authed<Household[]>('/households'),
-  updateHousehold: (id: string, b: { name?: string; size?: number }) =>
+  updateHousehold: (id: string, b: { name?: string; size?: number; preferredStoreId?: string }) =>
     authed<Household>(`/households/${id}`, { method: 'PATCH', body: json(b) }),
   createInvite: (id: string) =>
     authed<{ code: string; expiresAt: string }>(`/households/${id}/invites`, { method: 'POST' }),
