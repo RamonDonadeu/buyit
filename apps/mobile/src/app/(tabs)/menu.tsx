@@ -21,6 +21,7 @@ import { useActiveHousehold } from '@/lib/use-active-household';
 import { useRefreshOnFocus } from '@/lib/use-refresh-on-focus';
 import { useResource } from '@/lib/use-resource';
 import { Button } from '@/ui/button';
+import { CopyWeek } from '@/ui/copy-week';
 import { CountStepper } from '@/ui/count-stepper';
 import { LoadFailed, Loading } from '@/ui/loading';
 import { MenuAdd, type NewEntry } from '@/ui/menu-add';
@@ -153,6 +154,13 @@ function WeeklyMenu({ householdId }: { householdId: string }) {
             />
           }
         >
+          <CopyWeek
+            key={monday}
+            householdId={householdId}
+            monday={monday}
+            planned={days.some((day) => day.slots.some((slot) => slot.entries.length > 0))}
+            onCopied={reload}
+          />
           {days.map((day) => (
             <View key={day.date} onLayout={(e) => startAt(day.date, e.nativeEvent.layout.y)}>
               <MenuDay day={day} today={day.date === today} actions={actions} />
