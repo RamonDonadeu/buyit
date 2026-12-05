@@ -268,6 +268,11 @@ export const api = {
   /** What the recipes planned on those days need, scaled to each meal's diners. */
   menuIngredients: (householdId: string, days: string[]) =>
     authed<{ ingredients: Wanted[] }>(`/households/${householdId}/menu/ingredients?days=${days.join(',')}`),
+  copyPreviousWeek: (householdId: string, b: { week: string; replace: boolean }) =>
+    authed<{ copied: number; previousEmpty: boolean }>(`/households/${householdId}/menu/copy`, {
+      method: 'POST',
+      body: json(b),
+    }),
   addMenuEntry: (householdId: string, b: { date: string; meal: Meal } & ({ recipeId: string } | { text: string })) =>
     authed<{ id: string }>(`/households/${householdId}/menu`, { method: 'POST', body: json(b) }),
   moveMenuEntry: (id: string, move: -1 | 1) => authed<void>(`/menu/${id}`, { method: 'PATCH', body: json({ move }) }),

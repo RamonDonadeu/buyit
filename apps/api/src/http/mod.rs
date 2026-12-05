@@ -77,6 +77,7 @@ pub fn router(state: AppState) -> Router {
         .route("/households/{id}/menu", get(routes::menu::read).post(routes::menu::add))
         .route("/households/{id}/menu/diners", axum::routing::put(routes::menu::set_diners))
         .route("/households/{id}/menu/ingredients", get(routes::menu::ingredients))
+        .route("/households/{id}/menu/copy", post(routes::menu::copy_previous_week))
         .route("/menu/{id}", patch(routes::menu::reorder).delete(routes::menu::remove))
         .route("/recipes/{id}", get(routes::recipes::detail).put(routes::recipes::update).delete(routes::recipes::remove))
         .route("/recipes/{id}/photo", axum::routing::put(routes::recipes::set_photo).delete(routes::recipes::remove_photo))

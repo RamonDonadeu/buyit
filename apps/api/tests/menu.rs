@@ -204,3 +204,65 @@ async fn gathers_the_ingredients_of_the_chosen_days_scaled_to_each_meal() {
     let eve = home.app.signup("Eve").await;
     assert_eq!(home.app.get(&format!("{base}?days=2026-12-07"), &eve).await.status, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn copies_the_previous_week() {
+    let home = Home::new().await;
+    let soup = home.recipe("Sopa").await;
+    // Monday of one week and of the next, across a year change.
+    let (before, after) = ("2026-12-28", "2027-01-04");
+    home.add(&home.ana, json!({ "date": "2026-12-28", "meal": "lunch", "recipeId": soup })).await;
+    home.add(&home.ana, json!({ "date": "2026-12-28", "meal": "lunch", "text": "fruta" })).await;
+    home.add(&home.ana, json!({ "date": "2027-01-03", "meal": "dinner", "text": "fuera" })).await;
+    let diners = format!("/households/{}/menu/diners", home.id);
+    let set = json!({ "date": "2026-12-28", "meal": "lunch", "diners": 5 });
+    home.app.call("PUT", &diners, Some(&home.ana), Some(set)).await;
+
+    let uri = format!("/households/{}/menu/copy", home.id);
+    let copy = |body: Value| {
+        let (app, ana, uri) = (&home.app, &home.ana, uri.clone());
+        async move {
+            let res = app.call("POST", &uri, Some(ana), Some(body)).await;
+            assert_eq!(res.status, StatusCode::OK, "{:?}", res.body);
+            res.body
+        }
+    };
+    let target = || home.week(after, "2027-01-10");
+
+    // Two taps at once copy once.
+    let (first, second) = tokio::join!(copy(json!({ "week": after })), copy(json!({ "week": after })));
+    assert_eq!(first["copied"].as_i64().unwrap() + second["copied"].as_i64().unwrap(), 3);
+    let copied = [row("2027-01-04", "lunch", "Sopa"), row("2027-01-04", "lunch", "fruta"), row("2027-01-10", "dinner", "fuera")];
+    let week = target().await;
+    assert_eq!(shown(&week), copied);
+    assert_eq!(week["diners"], json!([{ "date": "2027-01-04", "meal": "lunch", "diners": 5 }]));
+
+    // Filling keeps what is there and only completes empty meals.
+    for entry in week["entries"].as_array().unwrap() {
+        home.app.call("DELETE", &format!("/menu/{}", entry["id"].as_str().unwrap()), Some(&home.ana), None).await;
+    }
+    home.add(&home.ana, json!({ "date": "2027-01-04", "meal": "lunch", "text": "pizza" })).await;
+    home.add(&home.ana, json!({ "date": "2027-01-05", "meal": "breakfast", "text": "churros" })).await;
+    assert_eq!(copy(json!({ "week": after })).await["copied"], 1);
+    assert_eq!(
+        shown(&target().await),
+        [row("2027-01-04", "lunch", "pizza"), row("2027-01-05", "breakfast", "churros"), row("2027-01-10", "dinner", "fuera")]
+    );
+
+    // Replacing leaves only the copy.
+    assert_eq!(copy(json!({ "week": after, "replace": true })).await["copied"], 3);
+    assert_eq!(shown(&target().await), copied);
+    assert_eq!(shown(&home.week(before, "2027-01-03").await).len(), 3);
+
+    // Nothing to copy: nothing changes, not even when asked to replace.
+    home.add(&home.ana, json!({ "date": "2027-03-08", "meal": "lunch", "text": "solo" })).await;
+    let empty = copy(json!({ "week": "2027-03-08", "replace": true })).await;
+    assert_eq!(empty, json!({ "copied": 0, "previousEmpty": true }));
+    assert_eq!(shown(&home.week("2027-03-08", "2027-03-08").await).len(), 1);
+
+    let bad = home.app.call("POST", &uri, Some(&home.ana), Some(json!({ "week": "2027-01-05" }))).await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+    let eve = home.app.signup("Eve").await;
+    let res = home.app.call("POST", &uri, Some(&eve), Some(json!({ "week": after }))).await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND);
+}
