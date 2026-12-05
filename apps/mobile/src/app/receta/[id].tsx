@@ -139,7 +139,10 @@ function Detail({ recipe }: { recipe: Recipe }) {
         visible={confirming}
         title="¿Eliminar receta?"
         message={
-          failed ? 'No se pudo eliminar. Comprueba tu conexión e inténtalo de nuevo.' : `«${recipe.name}» se borrará para todo tu grupo.`
+          failed
+            ? 'No se pudo eliminar. Comprueba tu conexión e inténtalo de nuevo.'
+            : `«${recipe.name}» se borrará para todo tu grupo.` +
+              (recipe.menuUses > 0 ? ' Está en el menú: allí quedará escrita como texto.' : '')
         }
         confirmLabel="Eliminar"
         destructive
