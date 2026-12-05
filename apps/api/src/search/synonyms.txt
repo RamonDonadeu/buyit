@@ -1,6 +1,7 @@
 # Words that mean the same product: one group per line, separated by commas.
 # Single words, lower case, without accents, in singular (plurals are handled by the search).
 patata, papa
+ternera, vacuno, anojo
 yogur, yogurt, yoghourt
 bacon, beicon, baicon
 boniato, batata
