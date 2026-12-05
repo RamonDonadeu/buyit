@@ -1,6 +1,7 @@
 import { Platform } from 'react-native';
+import type { CostFigures, RecipeCost } from './machines/cost';
 import type { Ingredient, RecipeInput } from './machines/recipe-form';
-import type { MatchInput, Reviewed, Suggestion } from './machines/review';
+import type { Choice, MatchInput, Reviewed, Suggestion } from './machines/review';
 import { storage } from './storage';
 
 // Android emulator reaches the host machine at 10.0.2.2. On a real phone set EXPO_PUBLIC_API_URL
@@ -251,6 +252,11 @@ export const api = {
       method: 'POST',
       body: json({ ingredients, merge }),
     }),
+  saveChoices: (householdId: string, choices: Choice[]) =>
+    authed<void>(`/households/${householdId}/ingredients/choices`, { method: 'PUT', body: json({ choices }) }),
+  recipeCost: (id: string) => authed<RecipeCost>(`/recipes/${id}/cost`),
+  recipeCosts: (householdId: string) =>
+    authed<(CostFigures & { recipeId: string })[]>(`/households/${householdId}/recipe-costs`),
   sendIngredients: (householdId: string, b: Reviewed & { listId: string; batchId: string }) =>
     authed<{ added: number }>(`/households/${householdId}/ingredients/send`, { method: 'POST', body: json(b) }),
 

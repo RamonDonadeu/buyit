@@ -72,6 +72,8 @@ pub fn router(state: AppState) -> Router {
         .route("/households/{id}/ingredients/match", post(routes::ingredients::match_all))
         .route("/households/{id}/ingredients/choices", axum::routing::put(routes::ingredients::save_choices))
         .route("/households/{id}/ingredients/send", post(routes::ingredients::send))
+        .route("/households/{id}/recipe-costs", get(routes::costs::household))
+        .route("/recipes/{id}/cost", get(routes::costs::recipe))
         .route("/recipes/{id}", get(routes::recipes::detail).put(routes::recipes::update).delete(routes::recipes::remove))
         .route("/recipes/{id}/photo", axum::routing::put(routes::recipes::set_photo).delete(routes::recipes::remove_photo))
         .route(PHOTO_ROUTE, get(routes::recipes::photo))

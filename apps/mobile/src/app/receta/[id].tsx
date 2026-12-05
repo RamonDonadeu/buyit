@@ -12,6 +12,7 @@ import { Button } from '@/ui/button';
 import { ConfirmDialog } from '@/ui/confirm-dialog';
 import { EmptyState } from '@/ui/empty-state';
 import { LoadFailed, Loading } from '@/ui/loading';
+import { RecipeCostCard } from '@/ui/recipe-cost';
 import { recipeFacts } from '@/ui/recipe-facts';
 import { RecipePhoto } from '@/ui/recipe-photo';
 import { Txt } from '@/ui/text';
@@ -116,6 +117,8 @@ function Detail({ recipe }: { recipe: Recipe }) {
       ) : (
         <Txt variant="caption">Añade ingredientes a la receta para poder mandarlos a la lista.</Txt>
       )}
+
+      {recipe.ingredients.length > 0 && <RecipeCostCard recipe={recipe} />}
 
       {recipe.steps ? (
         <View style={styles.card}>

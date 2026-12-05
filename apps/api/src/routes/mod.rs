@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod costs;
 pub mod households;
 pub mod ingest;
 pub mod ingredients;

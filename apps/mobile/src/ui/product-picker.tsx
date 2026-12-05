@@ -13,6 +13,9 @@ import { SearchBox } from './search-box';
 import { Txt } from './text';
 import { colors, fonts, radius, shadow } from './theme';
 
+/** What the picker needs of an ingredient line. */
+type PickerRow = Pick<Row, 'product' | 'suggestion'>;
+
 /**
  * Full-screen choice of the product for one ingredient line: the suggested alternatives, a search
  * over every supermarket, or no product at all.
@@ -25,7 +28,7 @@ export function ProductPicker({
 }: {
   householdId: string;
   /** The line being changed; null keeps the picker closed. */
-  row: Row | null;
+  row: PickerRow | null;
   onPick: (pick: Candidate | 'text') => void;
   onClose: () => void;
 }) {
@@ -43,7 +46,7 @@ function Picker({
   onClose,
 }: {
   householdId: string;
-  row: Row;
+  row: PickerRow;
   onPick: (pick: Candidate | 'text') => void;
   onClose: () => void;
 }) {
