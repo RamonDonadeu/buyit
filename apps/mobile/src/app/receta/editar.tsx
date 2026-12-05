@@ -190,7 +190,8 @@ function Editor({ title, start }: { title: string; start: Start }) {
           <PhotoField
             uri={preview}
             onPick={(picked) => setPhoto({ kind: 'new', picked })}
-            onRemove={() => setPhoto(recipe?.photo || savedId.current ? { kind: 'remove' } : { kind: 'keep' })}
+            // Only a photo that may already be stored needs removing; dropping a just picked one is no change.
+            onRemove={() => setPhoto(recipe?.photo || (!recipe && savedId.current) ? { kind: 'remove' } : { kind: 'keep' })}
           />
           <Field label="Nombre" error={errors.name}>
             <TextField
