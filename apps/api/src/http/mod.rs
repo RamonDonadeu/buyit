@@ -62,6 +62,8 @@ pub fn router(state: AppState) -> Router {
         .route("/households/join", post(routes::households::join).layer(limited(&join_limit)))
         .route("/households/{id}", patch(routes::households::update))
         .route("/households/{id}/invites", post(routes::households::create_invite))
+        .route("/households/{id}/recipes", get(routes::recipes::list).post(routes::recipes::create))
+        .route("/recipes/{id}", get(routes::recipes::detail).put(routes::recipes::update).delete(routes::recipes::remove))
         .route("/lists", get(routes::lists::list).post(routes::lists::create))
         .route("/lists/{id}", get(routes::lists::detail).patch(routes::lists::rename).delete(routes::lists::remove))
         .route("/lists/{id}/items", post(routes::lists::add_item))
