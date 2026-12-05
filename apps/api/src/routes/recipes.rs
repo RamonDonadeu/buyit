@@ -55,6 +55,8 @@ struct RecipeRow {
     tags: Vec<String>,
     /// File name, served by GET /photos/{name}.
     photo: Option<String>,
+    /// How many menu entries show it.
+    menu_uses: i32,
 }
 
 #[derive(Serialize)]
@@ -136,7 +138,9 @@ pub async fn accessible_recipe(db: &PgPool, user_id: Uuid, recipe_id: Uuid) -> A
 
 async fn load(db: &PgPool, id: Uuid) -> ApiResult<Recipe> {
     let row = sqlx::query_as::<_, RecipeRow>(
-        "select id, household_id, name, servings, steps, prep_minutes, tags, photo from recipes where id = $1",
+        "select id, household_id, name, servings, steps, prep_minutes, tags, photo,
+                (select count(*)::int from menu_entries e where e.recipe_id = recipes.id) as menu_uses
+         from recipes where id = $1",
     )
     .bind(id)
     .fetch_optional(db)
@@ -286,10 +290,21 @@ pub async fn remove(
     let uid = user.require()?;
     let id = path_uuid("id", &id)?;
     accessible_recipe(&s.db, uid, id).await?;
+    let mut tx = s.db.begin().await?;
+    // The row lock keeps the recipe from being planned again while it goes away.
+    sqlx::query("select 1 from recipes where id = $1 for update").bind(id).execute(&mut *tx).await?;
+    // Menus keep saying what was planned.
+    sqlx::query(
+        "update menu_entries e set recipe_id = null, text = r.name from recipes r where r.id = $1 and e.recipe_id = r.id",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
     let photo: Option<Option<String>> = sqlx::query_scalar("delete from recipes where id = $1 returning photo")
         .bind(id)
-        .fetch_optional(&s.db)
+        .fetch_optional(&mut *tx)
         .await?;
+    tx.commit().await?;
     if let Some(photo) = photo.flatten() {
         s.photos.delete(&photo).await;
     }
