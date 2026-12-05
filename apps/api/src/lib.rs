@@ -9,6 +9,7 @@ pub mod http;
 pub mod ingest;
 pub mod logging;
 pub mod numfmt;
+pub mod photos;
 pub mod routes;
 pub mod search;
 pub mod validate;
