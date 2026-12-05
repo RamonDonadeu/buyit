@@ -94,6 +94,19 @@ export function week(menu: Menu, monday: string): Day[] {
   }));
 }
 
+/**
+ * The days whose ingredients are offered by default: from today to Sunday in the current week, the
+ * whole of a coming one and none of a past one.
+ */
+export const defaultDays = (monday: string, today: string) => weekDays(monday).filter((day) => day >= today);
+
+/** The recipes planned on a day, "Paella, Sopa"; empty when it has none. */
+export const plannedOn = (menu: Menu, day: string) =>
+  menu.entries
+    .filter((e) => e.date === day && e.recipe)
+    .map((e) => e.recipe!.name)
+    .join(', ');
+
 /** Recipes tagged for the meal first, otherwise in the order they came. */
 export function forMeal<T extends { tags: string[] }>(recipes: T[], meal: Meal): T[] {
   const suits = (r: T) => Number(r.tags.includes(MEAL_TAG[meal]));

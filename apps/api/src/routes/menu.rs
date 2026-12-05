@@ -260,6 +260,45 @@ pub async fn set_diners(State(s): State<AppState>, user: MaybeUser, Path(id): Pa
     Ok(no_content())
 }
 
+#[derive(Serialize, sqlx::FromRow)]
+struct Needed {
+    name: String,
+    quantity: Option<f64>,
+    unit: String,
+    /// The recipe that asks for it.
+    source: String,
+}
+
+/// What the recipes planned on `?days=` (comma separated) need: each ingredient scaled by the
+/// diners of every meal its recipe appears in, over the recipe's servings. Free texts need nothing.
+pub async fn ingredients(State(s): State<AppState>, user: MaybeUser, Path(id): Path<String>, RawQuery(raw): RawQuery) -> ApiResult<Response> {
+    let household = member_of(&s.db, user.require()?, &id).await?;
+    let params = query_map(raw.as_deref());
+    let days: Option<Vec<NaiveDate>> =
+        params.get("days").map(|v| v.split(',').map(parse_day).collect()).unwrap_or(None);
+    let days = days
+        .filter(|d| !d.is_empty() && d.len() <= MAX_DAYS as usize)
+        .ok_or_else(|| invalid(issue::custom("days must be dates written YYYY-MM-DD, separated by commas")))?;
+    let needed: Vec<Needed> = sqlx::query_as(
+        "select i.name, i.unit, r.name as source,
+                greatest(round(sum(i.quantity * coalesce(d.diners, h.size) / r.servings), 3), 0.001)::float8
+                  * (case when count(i.quantity) = 0 then null else 1 end) as quantity
+         from menu_entries e
+         join households h on h.id = e.household_id
+         join recipes r on r.id = e.recipe_id
+         join recipe_ingredients i on i.recipe_id = r.id
+         left join menu_diners d on d.household_id = e.household_id and d.day = e.day and d.meal = e.meal
+         where e.household_id = $1 and e.day = any($2)
+         group by r.id, r.name, i.position, i.name, i.unit
+         order by min(e.day), r.name, r.id, i.position",
+    )
+    .bind(household)
+    .bind(days)
+    .fetch_all(&s.db)
+    .await?;
+    Ok(Json(json!({ "ingredients": needed })).into_response())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

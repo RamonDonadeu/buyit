@@ -41,12 +41,15 @@ export function IngredientReview({
   householdId,
   wanted,
   controls,
+  home = '/recetas',
 }: {
   householdId: string;
   /** The ingredients to buy, already scaled; repeated ones are added up. */
   wanted: Wanted[];
   /** What decides the amounts (diners, days), shown above the lines. */
   controls?: ReactNode;
+  /** Where to go afterwards when there is no screen to go back to. */
+  home?: '/recetas' | '/menu';
 }) {
   const router = useRouter();
   const toast = useToast();
@@ -123,7 +126,7 @@ export function IngredientReview({
         },
       });
       if (router.canGoBack()) router.back();
-      else router.replace('/recetas');
+      else router.replace(home);
     } catch (e) {
       // The list or a product may be gone: refresh what the review shows.
       if (e instanceof ApiError && e.status === 404) {

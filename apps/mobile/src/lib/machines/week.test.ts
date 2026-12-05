@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addDays, dayName, dayOf, forMeal, mondayOf, week, weekDays, weekTitle, weekday, type Menu } from './week';
+import { addDays, dayName, dayOf, defaultDays, forMeal, plannedOn, mondayOf, week, weekDays, weekTitle, weekday, type Menu } from './week';
 
 describe('calendar', () => {
   it('finds the Monday of any day', () => {
@@ -60,6 +60,22 @@ describe('week', () => {
       [5, true],
     ]);
     expect(week({ ...menu, householdSize: 5 }, '2026-12-07')[0].slots[2].own).toBe(false);
+  });
+
+  it('preselects from today to Sunday, a whole coming week and nothing of a past one', () => {
+    expect(defaultDays('2026-11-30', '2026-12-05')).toEqual(['2026-12-05', '2026-12-06']);
+    expect(defaultDays('2026-12-07', '2026-12-05')).toHaveLength(7);
+    expect(defaultDays('2026-11-23', '2026-12-05')).toEqual([]);
+    expect(defaultDays('2026-11-30', '2026-11-30')).toHaveLength(7);
+  });
+
+  it('summarises the recipes of a day, ignoring free text', () => {
+    const planned: Menu = {
+      ...menu,
+      entries: [...menu.entries, { id: 'd', date: '2026-12-07', meal: 'dinner', recipe: { id: 'r', name: 'Paella', photo: null }, text: null }],
+    };
+    expect(plannedOn(planned, '2026-12-07')).toBe('Paella');
+    expect(plannedOn(planned, '2026-12-20')).toBe('');
   });
 
   it('offers first the recipes tagged for the meal', () => {

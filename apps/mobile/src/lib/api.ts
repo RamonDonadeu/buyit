@@ -1,7 +1,7 @@
 import { Platform } from 'react-native';
 import type { CostFigures, RecipeCost } from './machines/cost';
 import type { Ingredient, RecipeInput } from './machines/recipe-form';
-import type { Choice, MatchInput, Reviewed, Suggestion } from './machines/review';
+import type { Choice, MatchInput, Reviewed, Suggestion, Wanted } from './machines/review';
 import type { Meal, Menu } from './machines/week';
 import { storage } from './storage';
 
@@ -265,6 +265,9 @@ export const api = {
 
   menu: (householdId: string, from: string, to: string) =>
     authed<Menu>(`/households/${householdId}/menu?from=${from}&to=${to}`),
+  /** What the recipes planned on those days need, scaled to each meal's diners. */
+  menuIngredients: (householdId: string, days: string[]) =>
+    authed<{ ingredients: Wanted[] }>(`/households/${householdId}/menu/ingredients?days=${days.join(',')}`),
   addMenuEntry: (householdId: string, b: { date: string; meal: Meal } & ({ recipeId: string } | { text: string })) =>
     authed<{ id: string }>(`/households/${householdId}/menu`, { method: 'POST', body: json(b) }),
   moveMenuEntry: (id: string, move: -1 | 1) => authed<void>(`/menu/${id}`, { method: 'PATCH', body: json({ move }) }),
