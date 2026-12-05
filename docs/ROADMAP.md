@@ -37,7 +37,8 @@
       elecciones recordadas y despensa («siempre tengo») (`apps/api/src/matching`)
 - [x] Añadir los ingredientes de una receta a la lista, con revisión de productos y cantidades
 - [ ] Alias de ingredientes que las tiendas llaman de otra forma (p. ej. «leche de coco»)
-- [ ] Menú semanal con recetas
+- [x] Menú semanal del grupo: desayuno, comida y cena por día, con varias recetas o texto y comensales por comida
+- [ ] Menú semanal: copiar la semana anterior y mandar sus ingredientes a la lista
 - [x] Coste estimado por receta, por ración y para la casa, según el supermercado preferido
 
 ### Notas / ideas

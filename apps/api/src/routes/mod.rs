@@ -4,5 +4,6 @@ pub mod households;
 pub mod ingest;
 pub mod ingredients;
 pub mod lists;
+pub mod menu;
 pub mod products;
 pub mod recipes;

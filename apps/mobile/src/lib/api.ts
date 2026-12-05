@@ -2,6 +2,7 @@ import { Platform } from 'react-native';
 import type { CostFigures, RecipeCost } from './machines/cost';
 import type { Ingredient, RecipeInput } from './machines/recipe-form';
 import type { Choice, MatchInput, Reviewed, Suggestion } from './machines/review';
+import type { Meal, Menu } from './machines/week';
 import { storage } from './storage';
 
 // Android emulator reaches the host machine at 10.0.2.2. On a real phone set EXPO_PUBLIC_API_URL
@@ -110,6 +111,8 @@ export interface Recipe {
   prepMinutes: number | null;
   tags: string[];
   photo: string | null;
+  /** How many menu entries show it. */
+  menuUses: number;
   ingredients: Ingredient[];
 }
 
@@ -259,6 +262,16 @@ export const api = {
     authed<(CostFigures & { recipeId: string })[]>(`/households/${householdId}/recipe-costs`),
   sendIngredients: (householdId: string, b: Reviewed & { listId: string; batchId: string }) =>
     authed<{ added: number }>(`/households/${householdId}/ingredients/send`, { method: 'POST', body: json(b) }),
+
+  menu: (householdId: string, from: string, to: string) =>
+    authed<Menu>(`/households/${householdId}/menu?from=${from}&to=${to}`),
+  addMenuEntry: (householdId: string, b: { date: string; meal: Meal } & ({ recipeId: string } | { text: string })) =>
+    authed<{ id: string }>(`/households/${householdId}/menu`, { method: 'POST', body: json(b) }),
+  moveMenuEntry: (id: string, move: -1 | 1) => authed<void>(`/menu/${id}`, { method: 'PATCH', body: json({ move }) }),
+  removeMenuEntry: (id: string) => authed<void>(`/menu/${id}`, { method: 'DELETE' }),
+  /** `diners: null` goes back to the household's size. */
+  setMenuDiners: (householdId: string, b: { date: string; meal: Meal; diners: number | null }) =>
+    authed<void>(`/households/${householdId}/menu/diners`, { method: 'PUT', body: json(b) }),
 
   lists: () => authed<ListSummary[]>('/lists'),
   createList: (householdId: string, name: string) =>
