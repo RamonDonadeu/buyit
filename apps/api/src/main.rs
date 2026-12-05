@@ -6,6 +6,7 @@ use std::time::Duration;
 use anyhow::Context;
 use listacompra_api::config::{load_dotenv, Config};
 use listacompra_api::http::{router, AppState};
+use listacompra_api::photos;
 use listacompra_api::ingest::run::{all_sources, close_interrupted_runs, run_ingest, Trigger, SOURCE_IDS};
 use listacompra_api::ingest::schedule::{self, Schedule};
 use listacompra_api::ingest::{categories, diet, Refresher};
@@ -104,7 +105,9 @@ async fn serve() -> anyhow::Result<()> {
     }
 
     let addr = SocketAddr::from(([0, 0, 0, 0], config.port));
-    let app = router(AppState::new(config, pool, None));
+    let state = AppState::new(config, pool, None);
+    tokio::spawn(photos::keep_clean(state.photos.clone(), state.db.clone()));
+    let app = router(state);
     let listener = tokio::net::TcpListener::bind(addr).await.with_context(|| format!("cannot listen on {addr}"))?;
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),

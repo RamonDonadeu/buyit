@@ -2,7 +2,7 @@ import { useLocalSearchParams, usePreventRemove, useRouter } from 'expo-router';
 import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ApiError, api, type Recipe } from '@/lib/api';
+import { ApiError, api, photoUrl, type Recipe } from '@/lib/api';
 import { keepKeyboard, useKeyboardOpen } from '@/lib/keyboard';
 import {
   MAX_SERVINGS,
@@ -12,6 +12,7 @@ import {
   moveIngredient,
   newIngredient,
   removeIngredient,
+  saveFailure,
   saveReducer,
   toggleTag,
   updateIngredient,
@@ -21,6 +22,7 @@ import {
   type SaveFailure,
 } from '@/lib/machines/recipe-form';
 import { resourceData } from '@/lib/machines/resource';
+import type { PickedPhoto } from '@/lib/pick-photo';
 import { useActiveHousehold } from '@/lib/use-active-household';
 import { useResource } from '@/lib/use-resource';
 import { AppHeader } from '@/ui/app-header';
@@ -30,6 +32,7 @@ import { CountStepper } from '@/ui/count-stepper';
 import { EmptyState } from '@/ui/empty-state';
 import { IngredientRow, UnitSheet, type IngredientActions } from '@/ui/ingredient-editor';
 import { LoadFailed, Loading } from '@/ui/loading';
+import { PhotoField } from '@/ui/photo-field';
 import { Chip } from '@/ui/store-filter';
 import { Txt } from '@/ui/text';
 import { TextField } from '@/ui/text-field';
@@ -41,7 +44,12 @@ const SAVE_ERRORS: Record<SaveFailure, string> = {
   offline: 'No se pudo guardar. Comprueba tu conexión: lo que has escrito sigue aquí.',
   gone: 'Esta receta ya no existe: puede que alguien de tu grupo la haya borrado.',
   rejected: 'No se pudo guardar. Revisa los datos e inténtalo de nuevo.',
+  photo: 'La receta se ha guardado, pero la foto no se pudo subir. Reinténtalo.',
+  photoRejected: 'La receta se ha guardado, pero la foto no es válida o pesa demasiado. Elige otra o quítala.',
 };
+
+/** What saving does to the photo: nothing, replace it or take it away. */
+type PhotoChange = { kind: 'keep' } | { kind: 'new'; picked: PickedPhoto } | { kind: 'remove' };
 
 /** New recipe, or the edition of the one in `?id=`. */
 export default function RecipeEditorScreen() {
@@ -110,8 +118,12 @@ function Editor({ title, start }: { title: string; start: Start }) {
   // The navigation held back by the unsaved changes, and whether discarding them was confirmed.
   const [leaving, setLeaving] = useState<{ repeat: () => void; discard: boolean } | null>(null);
   const sending = useRef(false);
+  const [photo, setPhoto] = useState<PhotoChange>({ kind: 'keep' });
+  // Set once a new recipe exists, so retrying a failed photo does not create it twice.
+  const savedId = useRef(recipe?.id ?? null);
 
-  const dirty = save.status !== 'saved' && !leaving?.discard && isDirty(original, draft);
+  const dirty = save.status !== 'saved' && !leaving?.discard && (photo.kind !== 'keep' || isDirty(original, draft));
+  const preview = photo.kind === 'new' ? photo.picked.uri : photo.kind === 'keep' ? photoUrl(recipe?.photo ?? null) : null;
 
   // On web it also makes the browser ask before reloading or closing the tab.
   usePreventRemove(dirty, ({ repeat }) => setLeaving({ repeat, discard: false }));
@@ -134,16 +146,18 @@ function Editor({ title, start }: { title: string; start: Start }) {
     if (!result.ok) return;
     sending.current = true;
     dispatch({ type: 'SUBMIT' });
+    let step: 'recipe' | 'photo' = 'recipe';
     try {
-      const saved =
-        'recipe' in start
-          ? await api.updateRecipe(start.recipe.id, result.input)
-          : await api.createRecipe(start.householdId, result.input);
+      const saved = savedId.current
+        ? await api.updateRecipe(savedId.current, result.input)
+        : await api.createRecipe((start as { householdId: string }).householdId, result.input);
+      savedId.current = saved.id;
+      step = 'photo';
+      if (photo.kind === 'new') await api.setRecipePhoto(saved.id, photo.picked.body);
+      if (photo.kind === 'remove') await api.removeRecipePhoto(saved.id);
       dispatch({ type: 'SAVED', id: saved.id });
     } catch (e) {
-      const status = e instanceof ApiError ? e.status : 0;
-      const reason = status === 404 ? 'gone' : status >= 400 && status < 500 ? 'rejected' : 'offline';
-      dispatch({ type: 'FAILED', reason });
+      dispatch({ type: 'FAILED', reason: saveFailure(e instanceof ApiError ? e.status : 0, step) });
     } finally {
       sending.current = false;
     }
@@ -173,6 +187,12 @@ function Editor({ title, start }: { title: string; start: Start }) {
       <AppHeader subtitle={title} back />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
         <View style={styles.card}>
+          <PhotoField
+            uri={preview}
+            onPick={(picked) => setPhoto({ kind: 'new', picked })}
+            // Only a photo that may already be stored needs removing; dropping a just picked one is no change.
+            onRemove={() => setPhoto(recipe?.photo || (!recipe && savedId.current) ? { kind: 'remove' } : { kind: 'keep' })}
+          />
           <Field label="Nombre" error={errors.name}>
             <TextField
               placeholder="Paella de verduras"
