@@ -48,6 +48,7 @@ function Routes() {
         <Stack.Screen name="categorias/[cat]" />
         <Stack.Screen name="receta/[id]" />
         <Stack.Screen name="receta/editar" />
+        <Stack.Screen name="receta/revisar" />
       </Stack.Protected>
       <Stack.Protected guard={!user}>
         <Stack.Screen name="login" />

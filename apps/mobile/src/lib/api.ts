@@ -1,5 +1,6 @@
 import { Platform } from 'react-native';
 import type { Ingredient, RecipeInput } from './machines/recipe-form';
+import type { MatchInput, Reviewed, Suggestion } from './machines/review';
 import { storage } from './storage';
 
 // Android emulator reaches the host machine at 10.0.2.2. On a real phone set EXPO_PUBLIC_API_URL
@@ -243,6 +244,15 @@ export const api = {
   setRecipePhoto: (id: string, jpeg: Blob) =>
     authed<Recipe>(`/recipes/${id}/photo`, { method: 'PUT', body: jpeg, headers: { 'content-type': 'image/jpeg' } }),
   removeRecipePhoto: (id: string) => authed<Recipe>(`/recipes/${id}/photo`, { method: 'DELETE' }),
+
+  /** With `merge`, repeated ingredients come back added up in one line. */
+  matchIngredients: (householdId: string, ingredients: MatchInput[], merge: boolean) =>
+    authed<{ storeId: string; items: Suggestion[] }>(`/households/${householdId}/ingredients/match`, {
+      method: 'POST',
+      body: json({ ingredients, merge }),
+    }),
+  sendIngredients: (householdId: string, b: Reviewed & { listId: string; batchId: string }) =>
+    authed<{ added: number }>(`/households/${householdId}/ingredients/send`, { method: 'POST', body: json(b) }),
 
   lists: () => authed<ListSummary[]>('/lists'),
   createList: (householdId: string, name: string) =>
