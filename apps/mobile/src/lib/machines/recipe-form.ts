@@ -3,6 +3,9 @@
  *
  *   editing ──SUBMIT──▶ saving ──SAVED──▶ saved
  *      ▲                  └──FAILED──▶ failed ──SUBMIT──▶ saving      (the draft is never touched)
+ *
+ * The photo is sent after the rest of the recipe: "photo" and "photoRejected" mean the recipe is
+ * saved and only its photo is not.
  */
 export const UNITS = ['g', 'kg', 'ml', 'l', 'ud', 'cucharada', 'cucharadita', 'pizca', 'al gusto'] as const;
 export type Unit = (typeof UNITS)[number];
@@ -147,7 +150,15 @@ export function validate(d: RecipeDraft): { ok: true; input: RecipeInput } | { o
   };
 }
 
-export type SaveFailure = 'offline' | 'gone' | 'rejected';
+export type SaveFailure = 'offline' | 'gone' | 'rejected' | 'photo' | 'photoRejected';
+
+/** Why saving failed, from the HTTP status (0 when the request never got an answer). */
+export function saveFailure(status: number, step: 'recipe' | 'photo'): SaveFailure {
+  if (status === 404) return 'gone';
+  const rejected = status >= 400 && status < 500;
+  if (step === 'photo') return rejected ? 'photoRejected' : 'photo';
+  return rejected ? 'rejected' : 'offline';
+}
 
 export type Save =
   | { status: 'editing' }

@@ -7,6 +7,7 @@ import {
   newIngredient,
   parseQuantity,
   removeIngredient,
+  saveFailure,
   saveReducer,
   toggleTag,
   updateIngredient,
@@ -117,6 +118,15 @@ describe('saving', () => {
     const failed = saveReducer({ status: 'saving' }, { type: 'FAILED', reason: 'offline' });
     expect(failed).toEqual({ status: 'failed', reason: 'offline' });
     expect(saveReducer(failed, { type: 'SUBMIT' })).toEqual({ status: 'saving' });
+  });
+
+  it('tells a refused photo from one that could not be sent, and from a failed recipe', () => {
+    expect(saveFailure(413, 'photo')).toBe('photoRejected');
+    expect(saveFailure(500, 'photo')).toBe('photo');
+    expect(saveFailure(0, 'photo')).toBe('photo');
+    expect(saveFailure(400, 'recipe')).toBe('rejected');
+    expect(saveFailure(0, 'recipe')).toBe('offline');
+    expect(saveFailure(404, 'photo')).toBe('gone');
   });
 
   it('ends once saved', () => {

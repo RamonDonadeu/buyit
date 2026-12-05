@@ -2,7 +2,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ApiError, api, type Recipe } from '@/lib/api';
+import { ApiError, api, photoUrl, type Recipe } from '@/lib/api';
 import { formatQuantity } from '@/lib/machines/recipe-form';
 import { resourceData } from '@/lib/machines/resource';
 import { useRefreshOnFocus } from '@/lib/use-refresh-on-focus';
@@ -13,6 +13,7 @@ import { ConfirmDialog } from '@/ui/confirm-dialog';
 import { EmptyState } from '@/ui/empty-state';
 import { LoadFailed, Loading } from '@/ui/loading';
 import { recipeFacts } from '@/ui/recipe-facts';
+import { RecipePhoto } from '@/ui/recipe-photo';
 import { Txt } from '@/ui/text';
 import { useToast } from '@/ui/toast';
 import { colors, fonts, radius, shadow } from '@/ui/theme';
@@ -73,6 +74,12 @@ function Detail({ recipe }: { recipe: Recipe }) {
 
   return (
     <ScrollView contentContainerStyle={[styles.content, { paddingBottom: 16 + insets.bottom }]}>
+      <RecipePhoto
+        uri={photoUrl(recipe.photo)}
+        label={`Foto de ${recipe.name}`}
+        box={recipe.photo ? styles.photo : styles.noPhoto}
+        icon={40}
+      />
       <View style={styles.card}>
         <Txt variant="display" accessibilityRole="header">
           {recipe.name}
@@ -136,6 +143,8 @@ function Detail({ recipe }: { recipe: Recipe }) {
 const styles = StyleSheet.create({
   content: { padding: 16, gap: 14, width: '100%', maxWidth: 720, alignSelf: 'center' },
   card: { backgroundColor: colors.surface, borderRadius: radius.lg, padding: 16, gap: 10, ...shadow },
+  photo: { width: '100%', aspectRatio: 4 / 3, borderRadius: radius.lg },
+  noPhoto: { width: '100%', height: 96, borderRadius: radius.lg },
   tags: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   tag: { backgroundColor: colors.primarySoft, borderRadius: radius.pill, paddingHorizontal: 10, paddingVertical: 4 },
   tagText: { fontFamily: fonts.bold, fontSize: 13, color: colors.primaryDark },

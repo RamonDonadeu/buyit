@@ -93,6 +93,8 @@ export interface RecipeSummary {
   servings: number;
   prepMinutes: number | null;
   tags: string[];
+  /** File name of the photo, see photoUrl. */
+  photo: string | null;
   ingredientCount: number;
 }
 
@@ -104,8 +106,12 @@ export interface Recipe {
   steps: string;
   prepMinutes: number | null;
   tags: string[];
+  photo: string | null;
   ingredients: Ingredient[];
 }
+
+/** Photo names are unguessable and never reused, so the image needs no session and caches forever. */
+export const photoUrl = (name: string | null) => (name ? `${API_URL}/photos/${name}` : null);
 
 export class ApiError extends Error {
   constructor(public code: string, public status: number) {
@@ -160,7 +166,10 @@ const NO_HTTP_CACHE: RequestInit = Platform.OS === 'web' ? { cache: 'no-store' }
 
 async function request<T>(path: string, init: RequestInit = {}, auth = false): Promise<T> {
   // Only declare JSON when there is a body: an empty JSON body is rejected by the server.
-  const headers: Record<string, string> = init.body ? { 'content-type': 'application/json' } : {};
+  const headers: Record<string, string> = {
+    ...(init.body ? { 'content-type': 'application/json' } : {}),
+    ...(init.headers as Record<string, string> | undefined),
+  };
   if (auth && accessToken) headers.authorization = `Bearer ${accessToken}`;
   let res: Response;
   try {
@@ -230,6 +239,9 @@ export const api = {
     authed<Recipe>(`/households/${householdId}/recipes`, { method: 'POST', body: json(b) }),
   updateRecipe: (id: string, b: RecipeInput) => authed<Recipe>(`/recipes/${id}`, { method: 'PUT', body: json(b) }),
   deleteRecipe: (id: string) => authed<void>(`/recipes/${id}`, { method: 'DELETE' }),
+  setRecipePhoto: (id: string, jpeg: Blob) =>
+    authed<Recipe>(`/recipes/${id}/photo`, { method: 'PUT', body: jpeg, headers: { 'content-type': 'image/jpeg' } }),
+  removeRecipePhoto: (id: string) => authed<Recipe>(`/recipes/${id}/photo`, { method: 'DELETE' }),
 
   lists: () => authed<ListSummary[]>('/lists'),
   createList: (householdId: string, name: string) =>

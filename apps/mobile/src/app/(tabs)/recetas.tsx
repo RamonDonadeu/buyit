@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { memo, useCallback, useEffect, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
-import { api, type RecipeSummary } from '@/lib/api';
+import { api, photoUrl, type RecipeSummary } from '@/lib/api';
 import { useKeyboardOpen } from '@/lib/keyboard';
 import { TAGS } from '@/lib/machines/recipe-form';
 import { resourceData } from '@/lib/machines/resource';
@@ -13,6 +13,7 @@ import { Button } from '@/ui/button';
 import { EmptyState } from '@/ui/empty-state';
 import { LoadFailed, Loading } from '@/ui/loading';
 import { recipeFacts } from '@/ui/recipe-facts';
+import { RecipePhoto } from '@/ui/recipe-photo';
 import { SearchBox } from '@/ui/search-box';
 import { Chip } from '@/ui/store-filter';
 import { Txt } from '@/ui/text';
@@ -138,6 +139,7 @@ const RecipeRow = memo(function RecipeRow({ recipe, onOpen }: { recipe: RecipeSu
       style={({ pressed }) => [styles.row, pressed && { opacity: 0.7 }]}
       accessibilityRole="button"
     >
+      <RecipePhoto uri={photoUrl(recipe.photo)} label="" box={styles.thumbnail} icon={24} />
       <View style={styles.rowText}>
         <Txt variant="label" numberOfLines={2}>
           {recipe.name}
@@ -163,11 +165,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 12,
     minHeight: 72,
-    padding: 14,
+    padding: 12,
     backgroundColor: colors.surface,
     borderRadius: radius.lg,
     ...shadow,
   },
+  thumbnail: { width: 64, height: 64, borderRadius: radius.md },
   rowText: { flex: 1, gap: 2 },
   tags: { fontFamily: fonts.bold, color: colors.primary },
   footer: { paddingHorizontal: 16, paddingVertical: 10, width: '100%', maxWidth: 440, alignSelf: 'center' },
