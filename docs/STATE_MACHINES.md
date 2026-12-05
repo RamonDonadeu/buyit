@@ -23,6 +23,7 @@ union of states, a pure transition function, and tests. Rules:
 | Recipe save | `editing` → `saving` → `saved` / `failed(offline\|gone\|rejected\|photo\|photoRejected)` → `saving` (the two photo failures leave the recipe saved) | `lib/machines/recipe-form.ts`, used by `app/receta/editar.tsx` | `recipe-form.test.ts` |
 | Lists load | `loading` → `ready` / `failed` (a later poll failure keeps `ready`) | `ListsStatus` in `lib/list-store.tsx`, used by `app/(tabs)/index.tsx` | — |
 | Lista dialog | `none` / `deleteList` / `bulk(restore\|clear)` (one at a time) | `ListDialog` in `app/(tabs)/index.tsx` | — |
+| Sending reviewed ingredients | `idle` → `sending` → `sent` / `failed` → `sending` (same batch id while the content is the same) | `lib/machines/review.ts`, used by `ui/ingredient-review.tsx` | `review.test.ts` |
 | Web app install | `unsupported`, `waiting` → `available` → `prompting` → `installed`; `iosManual` | `lib/machines/pwa.ts`, used by `lib/pwa.tsx`, `ui/pwa-banner.tsx` | `pwa.test.ts` |
 | Web app update | `current` → `available` → `applying` (reload) | same | `pwa.test.ts` |
 | On-screen keyboard (web) | `closed` ⇄ `open` (with the area left to the app, none while pinch-zoomed) | `lib/machines/keyboard.ts`, used by `lib/keyboard.web.ts` | `keyboard.test.ts` |
