@@ -142,6 +142,7 @@ struct Word {
 #[derive(Debug)]
 pub struct Query {
     words: Vec<Word>,
+    /// What `hints.txt` says about the food the ingredient is.
     hint: Option<&'static Hint>,
     /// The ingredient is counted in pieces.
     counted: bool,
@@ -150,10 +151,7 @@ pub struct Query {
 impl Query {
     pub fn new(name: &str, unit: &str) -> Self {
         let significant = significant(name);
-        let hint = HINTS
-            .iter()
-            .filter(|h| h.words.iter().all(|w| significant.contains(w)))
-            .max_by_key(|h| h.words.len());
+        let hint = hint_for(&significant);
         let words = significant
             .into_iter()
             .map(|word| {
@@ -164,6 +162,19 @@ impl Query {
             .collect();
         Query { words, hint, counted: unit == "ud" }
     }
+}
+
+/// The most specific line about the food itself: "pan de molde" over "pan", "filetes de salmón" as
+/// "salmón", but nothing about tomatoes for "salsa de tomate".
+fn hint_for(words: &[String]) -> Option<&'static Hint> {
+    HINTS
+        .iter()
+        .filter(|h| {
+            let head = h.words.first().and_then(|first| words.iter().position(|w| w == first));
+            h.words.iter().all(|w| words.contains(w))
+                && head.is_some_and(|at| words[..at].iter().all(|w| FORMS_OF_A_FOOD.contains(&w.as_str())))
+        })
+        .max_by_key(|h| h.words.len())
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -516,6 +527,15 @@ mod tests {
         }
         assert!(!one_mistake("patata", "tomate"));
         assert!(!one_mistake("tomate", "tomate"));
+    }
+
+    #[test]
+    fn a_hint_is_about_the_food_itself() {
+        let about = |name: &str| hint_for(&significant(name)).map(|h| h.words.join(" "));
+        assert_eq!(about("tomates pera").as_deref(), Some("tomate"));
+        assert_eq!(about("pan de molde").as_deref(), Some("pan molde"));
+        assert_eq!(about("filetes de salmón").as_deref(), Some("salmon"));
+        assert_eq!(about("salsa de tomate"), None);
     }
 
     #[test]
