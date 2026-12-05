@@ -1,4 +1,5 @@
 import { Platform } from 'react-native';
+import type { Ingredient, RecipeInput } from './machines/recipe-form';
 import { storage } from './storage';
 
 // Android emulator reaches the host machine at 10.0.2.2. On a real phone set EXPO_PUBLIC_API_URL
@@ -84,6 +85,26 @@ export interface Store {
   id: string;
   name: string;
   productCount: number;
+}
+
+export interface RecipeSummary {
+  id: string;
+  name: string;
+  servings: number;
+  prepMinutes: number | null;
+  tags: string[];
+  ingredientCount: number;
+}
+
+export interface Recipe {
+  id: string;
+  householdId: string;
+  name: string;
+  servings: number;
+  steps: string;
+  prepMinutes: number | null;
+  tags: string[];
+  ingredients: Ingredient[];
 }
 
 export class ApiError extends Error {
@@ -197,6 +218,18 @@ export const api = {
   createInvite: (id: string) =>
     authed<{ code: string; expiresAt: string }>(`/households/${id}/invites`, { method: 'POST' }),
   joinHousehold: (code: string) => authed<Household>('/households/join', { method: 'POST', body: json({ code }) }),
+
+  recipes: (householdId: string, p: { q?: string; tags?: string[] } = {}) => {
+    const qs = new URLSearchParams();
+    if (p.q) qs.set('q', p.q);
+    if (p.tags?.length) qs.set('tags', p.tags.join(','));
+    return authed<RecipeSummary[]>(`/households/${householdId}/recipes?${qs}`);
+  },
+  recipe: (id: string) => authed<Recipe>(`/recipes/${id}`),
+  createRecipe: (householdId: string, b: RecipeInput) =>
+    authed<Recipe>(`/households/${householdId}/recipes`, { method: 'POST', body: json(b) }),
+  updateRecipe: (id: string, b: RecipeInput) => authed<Recipe>(`/recipes/${id}`, { method: 'PUT', body: json(b) }),
+  deleteRecipe: (id: string) => authed<void>(`/recipes/${id}`, { method: 'DELETE' }),
 
   lists: () => authed<ListSummary[]>('/lists'),
   createList: (householdId: string, name: string) =>

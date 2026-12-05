@@ -32,6 +32,7 @@
 - [ ] Más supermercados (un ingestor por cadena, cruce por EAN)
 
 ## Fase 2
+- [x] Recetas del grupo: ingredientes con cantidad y unidad, raciones, pasos, tiempo y etiquetas
 - [ ] Menú semanal con recetas
 - [ ] Coste por receta según el supermercado favorito
 
