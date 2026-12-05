@@ -165,6 +165,16 @@ function WeeklyMenu({ householdId }: { householdId: string }) {
         <Loading />
       )}
 
+      {days && (
+        <View style={styles.footer}>
+          <Button
+            icon="cart"
+            label="Añadir ingredientes a la lista"
+            onPress={() => router.push({ pathname: '/menu-compra', params: { week: monday } })}
+          />
+        </View>
+      )}
+
       <MenuAdd householdId={householdId} slot={panel.kind === 'add' ? panel : null} onAdd={add} onClose={close} />
       <DinersSheet
         days={days}
@@ -296,6 +306,7 @@ const styles = StyleSheet.create({
   back: { minHeight: 32, justifyContent: 'center', paddingHorizontal: 12 },
   backText: { fontFamily: fonts.bold, fontSize: 13, color: colors.primary },
   days: { padding: 16, gap: 12, width: '100%', maxWidth: 720, alignSelf: 'center' },
+  footer: { paddingHorizontal: 16, paddingVertical: 10, width: '100%', maxWidth: 440, alignSelf: 'center' },
   center: { alignItems: 'center' },
   moves: { flexDirection: 'row', gap: 8 },
 });
