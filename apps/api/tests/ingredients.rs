@@ -1,0 +1,205 @@
+//! The matching API and what a household remembers. Needs Postgres (DATABASE_URL); it brings its
+//! own tiny catalog in a store of its own, so the real one is not needed.
+
+mod common;
+
+use std::time::Instant;
+
+use axum::http::StatusCode;
+use common::TestApp;
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+/// A store with exactly the products a test needs, and a household shopping there.
+struct Shop {
+    app: TestApp,
+    token: String,
+    home: String,
+    store: String,
+}
+
+impl Shop {
+    async fn new() -> Self {
+        let app = TestApp::new().await;
+        let token = app.signup("Ana").await;
+        let home = app.get("/households", &token).await.body[0]["id"].as_str().unwrap().to_string();
+        let store = format!("test-{}", Uuid::new_v4().simple());
+        sqlx::query("insert into stores (id, name) values ($1, 'Test')").bind(&store).execute(&app.db).await.unwrap();
+        let res = app.call("PATCH", &format!("/households/{home}"), Some(&token), Some(json!({ "preferredStoreId": store }))).await;
+        assert_eq!(res.body["preferredStoreId"], store.as_str(), "{:?}", res.body);
+        Shop { app, token, home, store }
+    }
+
+    async fn product(&self, name: &str, kilos: f64, category: &str) -> String {
+        let id: Uuid = sqlx::query_scalar(
+            "insert into products (store_id, external_id, name, price, reference_price, reference_format,
+                                   unit_size, size_format, cat1, cat2)
+             values ($1, $2, $3, 1.00, round((1 / $4::float8)::numeric, 3), 'kg', $4::float8::numeric, 'kg', 'Comida', $5)
+             returning id",
+        )
+        .bind(&self.store)
+        .bind(Uuid::new_v4().to_string())
+        .bind(name)
+        .bind(kilos)
+        .bind(category)
+        .fetch_one(&self.app.db)
+        .await
+        .unwrap();
+        id.to_string()
+    }
+
+    async fn matches(&self, ingredients: Value) -> Vec<Value> {
+        let uri = format!("/households/{}/ingredients/match", self.home);
+        let res = self.app.call("POST", &uri, Some(&self.token), Some(json!({ "ingredients": ingredients }))).await;
+        assert_eq!(res.status, StatusCode::OK, "{:?}", res.body);
+        res.body["items"].as_array().unwrap().clone()
+    }
+
+    async fn one(&self, name: &str, quantity: f64, unit: &str) -> Value {
+        self.matches(json!([{ "name": name, "quantity": quantity, "unit": unit }])).await.remove(0)
+    }
+
+    async fn choose(&self, choice: Value) {
+        let uri = format!("/households/{}/ingredients/choices", self.home);
+        let res = self.app.call("PUT", &uri, Some(&self.token), Some(json!({ "choices": [choice] }))).await;
+        assert_eq!(res.status, StatusCode::NO_CONTENT, "{:?}", res.body);
+    }
+
+    /// Leaves nothing behind in the shared test database.
+    async fn close(self) {
+        for sql in ["delete from products where store_id = $1", "delete from stores where id = $1"] {
+            sqlx::query(sql).bind(&self.store).execute(&self.app.db).await.unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn suggests_counts_packs_and_reports_what_is_missing() {
+    let shop = Shop::new().await;
+    let rice = shop.product("Arroz redondo", 0.5, "Arroz").await;
+    shop.product("Tortitas de arroz", 0.1, "Tortitas").await;
+
+    let found = shop.one("arroz", 1200.0, "g").await;
+    assert_eq!(found["source"], "search");
+    assert_eq!(found["product"]["id"], rice.as_str());
+    assert_eq!((found["product"]["packages"].as_i64(), found["product"]["calculated"].as_bool()), (Some(3), Some(true)));
+    assert_eq!(found["alternatives"].as_array().unwrap().len(), 1);
+
+    let spoons = shop.one("arroz", 2.0, "cucharada").await;
+    assert_eq!((spoons["product"]["packages"].as_i64(), spoons["product"]["calculated"].as_bool()), (Some(1), Some(false)));
+
+    let missing = shop.one("kriptonita", 1.0, "ud").await;
+    assert_eq!((missing["source"].as_str(), &missing["product"]), (Some("notFound"), &Value::Null));
+    shop.close().await;
+}
+
+#[tokio::test]
+async fn remembers_the_households_decisions() {
+    let shop = Shop::new().await;
+    shop.product("Arroz redondo", 1.0, "Arroz").await;
+    let brown = shop.product("Arroz integral", 0.5, "Arroz").await;
+    assert_ne!(shop.one("arroz", 1.0, "kg").await["product"]["id"], brown.as_str());
+
+    shop.choose(json!({ "name": "arroz", "productId": brown })).await;
+    let again = shop.one(" Arroces ", 1.0, "kg").await;
+    assert_eq!((again["source"].as_str(), again["product"]["id"].as_str()), (Some("remembered"), Some(brown.as_str())));
+    assert_eq!(again["product"]["packages"], 2);
+
+    shop.choose(json!({ "name": "Arroz", "pantry": true, "textOnly": true })).await;
+    let text = shop.one("arroz", 1.0, "kg").await;
+    assert_eq!((text["source"].as_str(), text["pantry"].as_bool(), &text["product"]), (Some("textOnly"), Some(true), &Value::Null));
+
+    // Choosing a product again lifts "as text" and leaves the pantry mark.
+    shop.choose(json!({ "name": "arroz", "productId": brown })).await;
+    let back = shop.one("arroz", 1.0, "kg").await;
+    assert_eq!((back["source"].as_str(), back["pantry"].as_bool()), (Some("remembered"), Some(true)));
+
+    // A remembered product that is no longer sold falls back to the ranking.
+    sqlx::query("update products set available = false where id = $1::uuid").bind(&brown).execute(&shop.app.db).await.unwrap();
+    assert_eq!(shop.one("arroz", 1.0, "kg").await["source"], "search");
+    shop.close().await;
+}
+
+#[tokio::test]
+async fn prefers_a_members_favorite_and_prices_a_picked_product() {
+    let shop = Shop::new().await;
+    shop.product("Leche entera", 1.0, "Leche").await;
+    let semi = shop.product("Leche semidesnatada de la granja", 1.5, "Leche").await;
+    let chocolate = shop.product("Chocolate con leche", 0.2, "Chocolate").await;
+    for id in [&semi, &chocolate] {
+        shop.app.call("PUT", &format!("/favorites/{id}"), Some(&shop.token), None).await;
+    }
+    let milk = shop.one("leche", 3.0, "kg").await;
+    assert_eq!((milk["source"].as_str(), milk["product"]["id"].as_str()), (Some("favorite"), Some(semi.as_str())));
+
+    let picked = shop.matches(json!([{ "name": "leche", "quantity": 1, "unit": "kg", "productId": chocolate }])).await;
+    assert_eq!((picked[0]["source"].as_str(), picked[0]["product"]["packages"].as_i64()), (Some("picked"), Some(5)));
+    shop.close().await;
+}
+
+#[tokio::test]
+async fn memory_is_private_to_the_household() {
+    let shop = Shop::new().await;
+    let rice = shop.product("Arroz redondo", 1.0, "Arroz").await;
+    shop.choose(json!({ "name": "arroz", "pantry": true, "productId": rice })).await;
+
+    let eve = shop.app.signup("Eve").await;
+    let body = json!({ "ingredients": [{ "name": "arroz", "unit": "g" }] });
+    let uri = format!("/households/{}/ingredients", shop.home);
+    for (method, path, payload) in
+        [("POST", "match", body.clone()), ("PUT", "choices", json!({ "choices": [{ "name": "arroz", "pantry": false }] }))]
+    {
+        let res = shop.app.call(method, &format!("{uri}/{path}"), Some(&eve), Some(payload)).await;
+        assert_eq!(res.status, StatusCode::NOT_FOUND, "{method} {path}");
+    }
+
+    let hers = shop.app.get("/households", &eve).await.body[0]["id"].as_str().unwrap().to_string();
+    let shop_there = json!({ "preferredStoreId": shop.store });
+    shop.app.call("PATCH", &format!("/households/{hers}"), Some(&eve), Some(shop_there)).await;
+    let res = shop.app.call("POST", &format!("/households/{hers}/ingredients/match"), Some(&eve), Some(body)).await;
+    assert_eq!((res.body["items"][0]["source"].as_str(), res.body["items"][0]["pantry"].as_bool()), (Some("search"), Some(false)));
+    shop.close().await;
+}
+
+#[tokio::test]
+async fn validates_requests() {
+    let shop = Shop::new().await;
+    let base = format!("/households/{}", shop.home);
+    for (method, uri, body) in [
+        ("POST", format!("{base}/ingredients/match"), json!({})),
+        ("POST", format!("{base}/ingredients/match"), json!({ "ingredients": [{ "name": "x", "unit": "sacos" }] })),
+        ("PUT", format!("{base}/ingredients/choices"), json!({ "choices": [{ "pantry": true }] })),
+        ("PATCH", base.clone(), json!({ "preferredStoreId": "nope" })),
+    ] {
+        let res = shop.app.call(method, &uri, Some(&shop.token), Some(body.clone())).await;
+        assert_eq!(res.status, StatusCode::BAD_REQUEST, "{method} {uri} {body}");
+    }
+    let unknown = json!({ "choices": [{ "name": "x", "productId": Uuid::new_v4() }] });
+    let res = shop.app.call("PUT", &format!("{base}/ingredients/choices"), Some(&shop.token), Some(unknown)).await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND);
+    shop.close().await;
+}
+
+/// A whole week of ingredients against the real catalog (needs it ingested).
+#[tokio::test]
+async fn matches_a_weeks_ingredients_quickly() {
+    let app = TestApp::new().await;
+    let token = app.signup("Weekly").await;
+    let home = app.get("/households", &token).await.body[0]["id"].as_str().unwrap().to_string();
+    let names = ["arroz", "huevos", "leche", "ajo", "cebolla", "tomate", "pechuga de pollo", "aceite de oliva", "sal", "queso rallado"];
+    let ingredients: Vec<Value> = (0..60).map(|i| json!({ "name": names[i % names.len()], "quantity": 2, "unit": "ud" })).collect();
+    for store in ["mercadona", "consum"] {
+        app.call("PATCH", &format!("/households/{home}"), Some(&token), Some(json!({ "preferredStoreId": store }))).await;
+        let started = Instant::now();
+        let res = app
+            .call("POST", &format!("/households/{home}/ingredients/match"), Some(&token), Some(json!({ "ingredients": ingredients })))
+            .await;
+        let took = started.elapsed();
+        assert_eq!(res.status, StatusCode::OK, "{:?}", res.body);
+        assert_eq!(res.body["items"].as_array().unwrap().len(), 60);
+        println!("{store}: 60 ingredients in {took:?}");
+        // Unoptimized test builds are several times slower than the release image.
+        let limit = if cfg!(debug_assertions) { 10 } else { 2 };
+        assert!(took.as_secs() < limit, "{store} took {took:?}");
+    }
+}

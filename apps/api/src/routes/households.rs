@@ -11,9 +11,11 @@ use uuid::Uuid;
 use crate::auth::MaybeUser;
 use crate::error::{ApiError, ApiResult};
 use crate::http::{iso, AppState, JsonBody};
-use crate::validate::{path_uuid, Fields, Str};
+use crate::validate::{invalid, issue, path_uuid, Fields, Str};
 
 const INVITE_TTL_DAYS: i32 = 7;
+/// Where suggestions and costs come from until the household picks another supermarket.
+const DEFAULT_STORE: &str = "mercadona";
 // No 0/O/1/I to make codes easy to read aloud.
 const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
@@ -33,10 +35,12 @@ pub struct Member {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Household {
     id: Uuid,
     name: String,
     size: i32,
+    preferred_store_id: String,
     role: String,
     members: Vec<Member>,
 }
@@ -51,9 +55,18 @@ pub async fn is_member(db: &PgPool, user_id: Uuid, household_id: Uuid) -> ApiRes
     .await?)
 }
 
+pub async fn preferred_store(db: &PgPool, household_id: Uuid) -> ApiResult<String> {
+    let store: Option<String> = sqlx::query_scalar("select preferred_store_id from households where id = $1")
+        .bind(household_id)
+        .fetch_optional(db)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    Ok(store.unwrap_or_else(|| DEFAULT_STORE.into()))
+}
+
 async fn list_households(db: &PgPool, user_id: Uuid) -> ApiResult<Vec<Household>> {
-    let rows: Vec<(Uuid, String, i32, String)> = sqlx::query_as(
-        "select h.id, h.name, h.size, hm.role
+    let rows: Vec<(Uuid, String, i32, String, Option<String>)> = sqlx::query_as(
+        "select h.id, h.name, h.size, hm.role, h.preferred_store_id
          from household_members hm join households h on h.id = hm.household_id
          where hm.user_id = $1
          order by hm.joined_at, h.id",
@@ -73,10 +86,11 @@ async fn list_households(db: &PgPool, user_id: Uuid) -> ApiResult<Vec<Household>
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(id, name, size, role)| {
+        .map(|(id, name, size, role, store)| {
             let (mine, rest): (Vec<Member>, Vec<Member>) = std::mem::take(&mut members).into_iter().partition(|m| m.household_id == id);
             members = rest;
-            Household { id, name, size, role, members: mine }
+            let preferred_store_id = store.unwrap_or_else(|| DEFAULT_STORE.into());
+            Household { id, name, size, preferred_store_id, role, members: mine }
         })
         .collect())
 }
@@ -138,17 +152,32 @@ pub async fn update(
     let mut f = Fields::new(&body);
     let name = f.opt_str("name", Str::trimmed(1, 80));
     let size = f.opt_int("size", 1, 30);
+    let store = f.opt_str("preferredStoreId", Str::new(1, 60));
     f.finish()?;
     if !is_member(&s.db, uid, id).await? {
         return Err(ApiError::not_found());
     }
-    if name.is_some() || size.is_some() {
-        sqlx::query("update households set name = coalesce($2, name), size = coalesce($3, size) where id = $1")
-            .bind(id)
-            .bind(name)
-            .bind(size.map(|v| v as i32))
-            .execute(&s.db)
+    if let Some(store) = &store {
+        let known: bool = sqlx::query_scalar("select exists(select 1 from stores where id = $1)")
+            .bind(store)
+            .fetch_one(&s.db)
             .await?;
+        if !known {
+            return Err(invalid(issue::custom("unknown preferredStoreId")));
+        }
+    }
+    if name.is_some() || size.is_some() || store.is_some() {
+        sqlx::query(
+            "update households set name = coalesce($2, name), size = coalesce($3, size),
+                    preferred_store_id = coalesce($4, preferred_store_id)
+             where id = $1",
+        )
+        .bind(id)
+        .bind(name)
+        .bind(size.map(|v| v as i32))
+        .bind(store)
+        .execute(&s.db)
+        .await?;
     }
     find_household(&s.db, uid, id).await
 }

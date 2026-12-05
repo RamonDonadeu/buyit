@@ -27,7 +27,7 @@ npm run typecheck -w apps/mobile && npm test -w apps/mobile    # app + state mac
 cd apps/api && cargo clippy --all-targets -- -D warnings && cargo test   # API
 ```
 API integration tests (`apps/api/tests/`) need Postgres in `DATABASE_URL` (default: the
-docker-compose one); `tests/lists.rs` also needs the catalog ingested. Without a local Rust
+docker-compose one); `tests/lists.rs` and `tests/matching_eval.rs` also need the catalog ingested. Without a local Rust
 toolchain, run cargo in a container, e.g.
 `docker run --rm --network host -v "$PWD/apps/api:/src" -w /src rust:1-bookworm cargo test`.
 Then check the change in the browser at http://localhost:8081 (mobile viewport).
@@ -42,6 +42,10 @@ Then check the change in the browser at http://localhost:8081 (mobile viewport).
   `--> statement-breakpoint`) and register it at the end of `MIGRATIONS` in `apps/api/src/db.rs`
   with a larger `when`. Migrations are recorded in Drizzle's `drizzle.__drizzle_migrations` table,
   so databases migrated by the old TypeScript API keep working.
+- **Ingredient matching:** `apps/api/src/matching/` turns "arroz" into a catalog product;
+  `hints.txt` holds the expected category per ingredient. After touching either, run
+  `cargo test --release --test matching_eval -- --nocapture` and read the suggestions: the figures
+  alone do not show a plausible-looking wrong product.
 - **Supermarket data:** ingestors in `apps/api/src/ingest/` (one per store, implementing
   `StoreSource`); shared categories and diet flags are rebuilt after each run
   (`listacompra-api categories` to redo them alone).

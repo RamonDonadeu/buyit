@@ -8,6 +8,7 @@ pub mod error;
 pub mod http;
 pub mod ingest;
 pub mod logging;
+pub mod matching;
 pub mod numfmt;
 pub mod photos;
 pub mod routes;

@@ -31,7 +31,7 @@ pub struct Term {
     pub typo_start: Option<String>,
 }
 
-fn normalize(s: &str) -> String {
+pub(crate) fn normalize(s: &str) -> String {
     s.nfd().filter(|c| !is_combining_mark(*c)).collect::<String>().to_lowercase()
 }
 
@@ -77,7 +77,7 @@ fn whole_forms(base: &str) -> impl Iterator<Item = String> {
     [base.to_string(), format!("{base}s"), format!("{base}es")].into_iter().chain(z_plural(base))
 }
 
-fn synonyms_of(bases: &[String]) -> Vec<&'static str> {
+pub(crate) fn synonyms_of(bases: &[String]) -> Vec<&'static str> {
     SYNONYMS
         .lines()
         .filter(|line| !line.starts_with('#'))
