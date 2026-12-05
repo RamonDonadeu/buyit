@@ -38,7 +38,7 @@
 - [x] Añadir los ingredientes de una receta a la lista, con revisión de productos y cantidades
 - [ ] Alias de ingredientes que las tiendas llaman de otra forma (p. ej. «leche de coco»)
 - [ ] Menú semanal con recetas
-- [ ] Coste por receta según el supermercado favorito
+- [x] Coste estimado por receta, por ración y para la casa, según el supermercado preferido
 
 ### Notas / ideas
 - **Menú: mostrar coste por receta y coste para la familia.** El usuario configura cuántas
