@@ -203,3 +203,109 @@ async fn matches_a_weeks_ingredients_quickly() {
         assert!(took.as_secs() < limit, "{store} took {took:?}");
     }
 }
+
+/// A list of the shop's household.
+async fn list(shop: &Shop) -> String {
+    let body = json!({ "householdId": shop.home, "name": "Compra" });
+    shop.app.call("POST", "/lists", Some(&shop.token), Some(body)).await.body["id"].as_str().unwrap().to_string()
+}
+
+/// (name, quantity, checked) of every item, by name.
+async fn items(shop: &Shop, list: &str) -> Vec<(String, i64, bool)> {
+    let body = shop.app.get(&format!("/lists/{list}"), &shop.token).await.body;
+    let mut items: Vec<(String, i64, bool)> = body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| (i["name"].as_str().unwrap().to_string(), i["quantity"].as_i64().unwrap(), i["checked"].as_bool().unwrap()))
+        .collect();
+    items.sort();
+    items
+}
+
+#[tokio::test]
+async fn merges_repeated_ingredients_when_asked() {
+    let shop = Shop::new().await;
+    shop.product("Arroz redondo", 0.5, "Arroz").await;
+    let uri = format!("/households/{}/ingredients/match", shop.home);
+    let body = json!({ "merge": true, "ingredients": [
+        { "name": "arroz", "quantity": 300, "unit": "g", "source": "Paella" },
+        { "name": "Arroz", "quantity": 400, "unit": "g", "source": "Risotto" },
+    ]});
+    let res = shop.app.call("POST", &uri, Some(&shop.token), Some(body)).await;
+    let lines = res.body["items"].as_array().unwrap();
+    assert_eq!(lines.len(), 1, "{:?}", res.body);
+    assert_eq!((lines[0]["quantity"].as_f64(), lines[0]["unit"].as_str()), (Some(700.0), Some("g")));
+    assert_eq!(lines[0]["product"]["packages"], 2);
+    assert_eq!(lines[0]["inputs"], json!([0, 1]));
+    assert_eq!(lines[0]["sources"], json!(["Paella", "Risotto"]));
+    shop.close().await;
+}
+
+#[tokio::test]
+async fn adds_a_reviewed_batch_to_the_list_once() {
+    let shop = Shop::new().await;
+    let rice = shop.product("Arroz redondo", 1.0, "Arroz").await;
+    let milk = shop.product("Leche entera", 1.0, "Leche").await;
+    let list = list(&shop).await;
+    let lists = format!("/lists/{list}/items");
+    shop.app.call("POST", &lists, Some(&shop.token), Some(json!({ "productId": rice, "quantity": 2 }))).await;
+    let bought = shop.app.call("POST", &lists, Some(&shop.token), Some(json!({ "productId": milk, "quantity": 5 }))).await;
+    let bought = format!("/items/{}", bought.body["id"].as_str().unwrap());
+    shop.app.call("PATCH", &bought, Some(&shop.token), Some(json!({ "checked": true }))).await;
+
+    let uri = format!("/households/{}/ingredients/send", shop.home);
+    let body = json!({
+        "listId": list,
+        "batchId": Uuid::new_v4(),
+        "items": [
+            { "productId": rice, "quantity": 1 },
+            { "productId": milk, "quantity": 2 },
+            { "name": "azafrán (1 pizca)" },
+        ],
+        "choices": [{ "name": "arroz", "productId": rice }, { "name": "sal", "pantry": true }],
+    });
+    for _ in 0..2 {
+        let res = shop.app.call("POST", &uri, Some(&shop.token), Some(body.clone())).await;
+        assert_eq!(res.status, StatusCode::OK, "{:?}", res.body);
+    }
+    // Pending rice goes up, bought milk comes back with only the new quantity, nothing twice.
+    assert_eq!(
+        items(&shop, &list).await,
+        [("Arroz redondo".into(), 3, false), ("Leche entera".into(), 2, false), ("azafrán (1 pizca)".into(), 1, false)]
+    );
+    assert_eq!(shop.one("arroz", 1.0, "kg").await["source"], "remembered");
+    assert_eq!(shop.one("sal", 1.0, "g").await["pantry"], true);
+    shop.close().await;
+}
+
+#[tokio::test]
+async fn a_batch_is_all_or_nothing_and_stays_in_the_household() {
+    let shop = Shop::new().await;
+    let rice = shop.product("Arroz redondo", 1.0, "Arroz").await;
+    let list = list(&shop).await;
+    let uri = format!("/households/{}/ingredients/send", shop.home);
+    let batch = Uuid::new_v4();
+    let broken = json!({
+        "listId": list, "batchId": batch,
+        "items": [{ "productId": rice }, { "productId": Uuid::new_v4() }],
+        "choices": [{ "name": "arroz", "pantry": true }],
+    });
+    let res = shop.app.call("POST", &uri, Some(&shop.token), Some(broken)).await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND);
+    assert!(items(&shop, &list).await.is_empty());
+    assert_eq!(shop.one("arroz", 1.0, "kg").await["pantry"], false);
+
+    // The failed batch can be retried under the same id.
+    let fixed = json!({ "listId": list, "batchId": batch, "items": [{ "productId": rice }] });
+    shop.app.call("POST", &uri, Some(&shop.token), Some(fixed.clone())).await;
+    assert_eq!(items(&shop, &list).await.len(), 1);
+
+    let eve = shop.app.signup("Eve").await;
+    assert_eq!(shop.app.call("POST", &uri, Some(&eve), Some(fixed)).await.status, StatusCode::NOT_FOUND);
+    let hers = shop.app.get("/households", &eve).await.body[0]["id"].as_str().unwrap().to_string();
+    let elsewhere = json!({ "listId": list, "batchId": Uuid::new_v4(), "items": [{ "name": "x" }] });
+    let res = shop.app.call("POST", &format!("/households/{hers}/ingredients/send"), Some(&eve), Some(elsewhere)).await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND);
+    shop.close().await;
+}
