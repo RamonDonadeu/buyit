@@ -45,6 +45,7 @@ pub const MIGRATIONS: &[Migration] = &[
     migration!("0008_recipes", 1796493962358),
     migration!("0009_recipe_photo", 1796495159867),
     migration!("0010_ingredient_matching", 1796496339273),
+    migration!("0011_list_batches", 1796497279330),
 ];
 
 const LOCK_KEY: i64 = 0x6c69_7374_6163_6f6d; // "listacom"

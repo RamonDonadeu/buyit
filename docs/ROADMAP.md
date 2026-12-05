@@ -35,6 +35,7 @@
 - [x] Recetas del grupo: ingredientes con cantidad y unidad, raciones, pasos, tiempo, etiquetas y foto
 - [x] Ingredientes genéricos → productos: sugerencias sin IA en el supermercado preferido del grupo,
       elecciones recordadas y despensa («siempre tengo») (`apps/api/src/matching`)
+- [x] Añadir los ingredientes de una receta a la lista, con revisión de productos y cantidades
 - [ ] Alias de ingredientes que las tiendas llaman de otra forma (p. ej. «leche de coco»)
 - [ ] Menú semanal con recetas
 - [ ] Coste por receta según el supermercado favorito

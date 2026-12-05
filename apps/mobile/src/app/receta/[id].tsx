@@ -107,6 +107,16 @@ function Detail({ recipe }: { recipe: Recipe }) {
         ))}
       </View>
 
+      {recipe.ingredients.length > 0 ? (
+        <Button
+          icon="cart"
+          label="Añadir a la lista"
+          onPress={() => router.push({ pathname: '/receta/revisar', params: { id: recipe.id } })}
+        />
+      ) : (
+        <Txt variant="caption">Añade ingredientes a la receta para poder mandarlos a la lista.</Txt>
+      )}
+
       {recipe.steps ? (
         <View style={styles.card}>
           <Txt variant="title">Preparación</Txt>

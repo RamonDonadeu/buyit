@@ -25,7 +25,7 @@ async fn migrates_an_empty_database_once() {
         let tables: i64 = sqlx::query_scalar(
             "select count(*) from information_schema.tables where table_schema = 'public' and table_name in
              ('users','refresh_tokens','stores','products','price_history','households','household_members',
-              'household_invites','lists','list_items','favorites','category_map','ingest_runs','recipes','recipe_ingredients','ingredient_prefs','ingredient_choices')",
+              'household_invites','lists','list_items','favorites','category_map','ingest_runs','recipes','recipe_ingredients','ingredient_prefs','ingredient_choices','list_batches')",
         )
         .fetch_one(&pool)
         .await
@@ -41,6 +41,6 @@ async fn migrates_an_empty_database_once() {
     assert_eq!(first, MIGRATIONS.len());
     assert_eq!(second, 0);
     assert_eq!(recorded, MIGRATIONS.iter().map(|m| m.when).collect::<Vec<_>>());
-    assert_eq!(tables, 17);
+    assert_eq!(tables, 18);
     assert_eq!(unaccented, "balsamo");
 }
