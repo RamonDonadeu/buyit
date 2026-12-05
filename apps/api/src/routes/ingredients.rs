@@ -23,8 +23,8 @@ use crate::matching::packages::{packages, packs_used};
 use crate::matching::{ingredient_key, products_by_id, Catalog, Match, Product, Query};
 use crate::validate::{Fields, Str};
 
-/// A week of full menus stays well below this.
-const MAX_INGREDIENTS: usize = 300;
+/// The ingredients of a week of full menus stay below this.
+const MAX_INGREDIENTS: usize = 1000;
 const ALTERNATIVES: usize = 8;
 
 #[derive(Debug)]

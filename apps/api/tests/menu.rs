@@ -160,3 +160,47 @@ async fn outsiders_and_bad_requests_are_refused() {
         assert_eq!(home.app.get(&format!("{base}{query}"), &home.ana).await.status, StatusCode::BAD_REQUEST, "{query}");
     }
 }
+
+#[tokio::test]
+async fn gathers_the_ingredients_of_the_chosen_days_scaled_to_each_meal() {
+    let home = Home::new().await;
+    let uri = format!("/households/{}/recipes", home.id);
+    let recipe = |name: &str, servings: i32, ingredients: Value| {
+        let body = json!({ "name": name, "servings": servings, "ingredients": ingredients });
+        let (app, ana, uri) = (&home.app, &home.ana, uri.clone());
+        async move { app.call("POST", &uri, Some(ana), Some(body)).await.body["id"].clone() }
+    };
+    // The household has two members.
+    let paella = recipe("Paella", 2, json!([{ "name": "arroz", "quantity": 300, "unit": "g" }, { "name": "sal", "unit": "al gusto" }])).await;
+    let risotto = recipe("Risotto", 4, json!([{ "name": "arroz", "quantity": 800, "unit": "g" }])).await;
+
+    home.add(&home.ana, json!({ "date": "2026-12-07", "meal": "lunch", "recipeId": paella })).await;
+    home.add(&home.ana, json!({ "date": "2026-12-07", "meal": "dinner", "recipeId": risotto })).await;
+    home.add(&home.ana, json!({ "date": "2026-12-08", "meal": "lunch", "recipeId": paella })).await;
+    home.add(&home.ana, json!({ "date": "2026-12-08", "meal": "dinner", "text": "fuera" })).await;
+    home.add(&home.ana, json!({ "date": "2026-12-09", "meal": "lunch", "recipeId": risotto })).await;
+    // Six eat on the second day's lunch.
+    let diners = json!({ "date": "2026-12-08", "meal": "lunch", "diners": 6 });
+    home.app.call("PUT", &format!("/households/{}/menu/diners", home.id), Some(&home.ana), Some(diners)).await;
+
+    let base = format!("/households/{}/menu/ingredients", home.id);
+    let res = home.app.get(&format!("{base}?days=2026-12-07,2026-12-08"), &home.ana).await;
+    assert_eq!(res.status, StatusCode::OK, "{:?}", res.body);
+    assert_eq!(
+        res.body["ingredients"],
+        json!([
+            // 300 for two diners, plus three times that for six.
+            { "name": "arroz", "quantity": 1200.0, "unit": "g", "source": "Paella" },
+            { "name": "sal", "quantity": null, "unit": "al gusto", "source": "Paella" },
+            { "name": "arroz", "quantity": 400.0, "unit": "g", "source": "Risotto" },
+        ])
+    );
+
+    let empty = home.app.get(&format!("{base}?days=2026-12-10"), &home.ana).await;
+    assert_eq!(empty.body["ingredients"], json!([]));
+    for query in ["", "?days=", "?days=2026-12-07,mañana"] {
+        assert_eq!(home.app.get(&format!("{base}{query}"), &home.ana).await.status, StatusCode::BAD_REQUEST, "{query}");
+    }
+    let eve = home.app.signup("Eve").await;
+    assert_eq!(home.app.get(&format!("{base}?days=2026-12-07"), &eve).await.status, StatusCode::NOT_FOUND);
+}
