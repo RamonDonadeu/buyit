@@ -25,6 +25,7 @@ union of states, a pure transition function, and tests. Rules:
 | Lista dialog | `none` / `deleteList` / `bulk(restore\|clear)` (one at a time) | `ListDialog` in `app/(tabs)/index.tsx` | — |
 | Sending reviewed ingredients | `idle` → `sending` → `sent` / `failed` → `sending` (same batch id while the content is the same) | `lib/machines/review.ts`, used by `ui/ingredient-review.tsx` | `review.test.ts` |
 | Weekly menu panel | `none` / `add(date, meal)` / `diners(date, meal)` / `entry` (one at a time; the week itself is a Resource) | `Panel` in `app/(tabs)/menu.tsx`, calendar in `lib/machines/week.ts` | `week.test.ts` |
+| Copying the previous week | `idle` → (`choosing` → `confirming`) → `copying` → `idle` / `failed` → `copying` | `lib/machines/copy-week.ts`, used by `ui/copy-week.tsx` | `copy-week.test.ts` |
 | Web app install | `unsupported`, `waiting` → `available` → `prompting` → `installed`; `iosManual` | `lib/machines/pwa.ts`, used by `lib/pwa.tsx`, `ui/pwa-banner.tsx` | `pwa.test.ts` |
 | Web app update | `current` → `available` → `applying` (reload) | same | `pwa.test.ts` |
 | On-screen keyboard (web) | `closed` ⇄ `open` (with the area left to the app, none while pinch-zoomed) | `lib/machines/keyboard.ts`, used by `lib/keyboard.web.ts` | `keyboard.test.ts` |
