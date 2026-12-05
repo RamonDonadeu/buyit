@@ -69,12 +69,15 @@ export function Chip({
   onPress,
   icon,
   accent = false,
+  tall = false,
 }: {
   label: string;
   active: boolean;
   onPress: () => void;
   icon?: keyof typeof Ionicons.glyphMap;
   accent?: boolean;
+  /** A full-size touch target. */
+  tall?: boolean;
 }) {
   const tint = accent ? colors.accent : colors.primary;
   return (
@@ -82,6 +85,7 @@ export function Chip({
       onPress={onPress}
       style={({ pressed }) => [
         styles.chip,
+        tall && styles.tall,
         accent && { borderColor: colors.accentSoft },
         active && { backgroundColor: tint, borderColor: tint },
         pressed && { opacity: 0.7 },
@@ -112,6 +116,7 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     borderColor: colors.border,
   },
+  tall: { height: 44, paddingHorizontal: 16 },
   divider: { width: 1, height: 22, backgroundColor: colors.border, alignSelf: 'center' },
   chipText: { fontFamily: fonts.bold, fontSize: 14, color: colors.text },
 });
