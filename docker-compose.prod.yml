@@ -33,6 +33,8 @@ services:
       # nginx is the only proxy the API sees: it forwards a single-hop X-Forwarded-For.
       TRUST_PROXY: "1"
       LOG_LEVEL: ${LOG_LEVEL:-info}
+    volumes:
+      - photos:/data/photos
     depends_on:
       db:
         condition: service_healthy
@@ -62,3 +64,4 @@ networks:
 
 volumes:
   pgdata:
+  photos:

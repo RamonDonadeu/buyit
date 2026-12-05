@@ -24,8 +24,12 @@ services:
     environment:
       DATABASE_URL: postgres://listacompra:listacompra@db:5432/listacompra
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      PHOTOS_DIR: /data/photos
+    volumes:
+      - photos:/data/photos
     ports:
       - "3000:3000"
 
 volumes:
   pgdata:
+  photos:
