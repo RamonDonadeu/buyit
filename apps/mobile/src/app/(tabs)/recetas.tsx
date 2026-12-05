@@ -1,13 +1,15 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import { memo, useCallback, useEffect, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { api, photoUrl, type RecipeSummary } from '@/lib/api';
 import { useKeyboardOpen } from '@/lib/keyboard';
+import { perServingLabel } from '@/lib/machines/cost';
 import { TAGS } from '@/lib/machines/recipe-form';
 import { resourceData } from '@/lib/machines/resource';
 import { useActiveHousehold } from '@/lib/use-active-household';
 import { useRefreshOnFocus } from '@/lib/use-refresh-on-focus';
+import { useReloadOnReturn } from '@/lib/use-reload-on-return';
 import { useResource } from '@/lib/use-resource';
 import { Button } from '@/ui/button';
 import { EmptyState } from '@/ui/empty-state';
@@ -47,6 +49,13 @@ function Recipes({ householdId }: { householdId: string }) {
   useRefreshOnFocus(reload);
   const data = resourceData(state);
   const none = !!data && !data.filtered && data.recipes.length === 0;
+
+  // One request prices every recipe; the list does not wait for it, nor fails with it.
+  const shown = data?.recipes.map((r) => r.id).join() ?? '';
+  const [costs, reprice] = useResource(async () => (shown ? api.recipeCosts(householdId) : []), [shown]);
+  useReloadOnReturn(reprice);
+  const priced = resourceData(costs);
+  const labels = useMemo(() => new Map(priced?.map((c) => [c.recipeId, perServingLabel(c)])), [priced]);
 
   const [pulled, setPulled] = useState(false);
   useEffect(() => {
@@ -93,7 +102,8 @@ function Recipes({ householdId }: { householdId: string }) {
           style={{ flex: 1 }}
           data={data.recipes}
           keyExtractor={(r) => r.id}
-          renderItem={({ item }) => <RecipeRow recipe={item} onOpen={open} />}
+          renderItem={({ item }) => <RecipeRow recipe={item} cost={labels.get(item.id) ?? null} onOpen={open} />}
+          extraData={labels}
           contentContainerStyle={styles.list}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
@@ -132,7 +142,15 @@ function Recipes({ householdId }: { householdId: string }) {
   );
 }
 
-const RecipeRow = memo(function RecipeRow({ recipe, onOpen }: { recipe: RecipeSummary; onOpen: (id: string) => void }) {
+const RecipeRow = memo(function RecipeRow({
+  recipe,
+  cost,
+  onOpen,
+}: {
+  recipe: RecipeSummary;
+  cost: string | null;
+  onOpen: (id: string) => void;
+}) {
   return (
     <Pressable
       onPress={() => onOpen(recipe.id)}
@@ -145,6 +163,7 @@ const RecipeRow = memo(function RecipeRow({ recipe, onOpen }: { recipe: RecipeSu
           {recipe.name}
         </Txt>
         <Txt variant="caption">{recipeFacts(recipe)}</Txt>
+        {cost && <Txt style={styles.cost}>{cost}</Txt>}
         {recipe.tags.length > 0 && (
           <Txt variant="caption" style={styles.tags} numberOfLines={1}>
             {recipe.tags.join(' · ')}
@@ -173,5 +192,6 @@ const styles = StyleSheet.create({
   thumbnail: { width: 64, height: 64, borderRadius: radius.md },
   rowText: { flex: 1, gap: 2 },
   tags: { fontFamily: fonts.bold, color: colors.primary },
+  cost: { fontFamily: fonts.bold, fontSize: 13, color: colors.text },
   footer: { paddingHorizontal: 16, paddingVertical: 10, width: '100%', maxWidth: 440, alignSelf: 'center' },
 });
