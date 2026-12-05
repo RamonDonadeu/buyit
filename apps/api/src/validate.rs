@@ -205,6 +205,66 @@ impl<'a> Fields<'a> {
         }
     }
 
+    /// An optional number between `min` and `max`.
+    pub fn opt_number(&mut self, key: &str, min: f64, max: f64) -> Option<f64> {
+        if !self.present() {
+            return None;
+        }
+        match self.get(key) {
+            None => None,
+            Some(Value::Number(n)) => {
+                let v = n.as_f64().unwrap_or(f64::NAN);
+                if v >= min && v <= max {
+                    return Some(v);
+                }
+                self.custom(&format!("{key} must be between {min} and {max}"));
+                None
+            }
+            other => {
+                self.issues.push(issue::invalid_type("number", type_name(other), &[key]));
+                None
+            }
+        }
+    }
+
+    /// An optional array of at most `max` elements.
+    pub fn opt_array(&mut self, key: &str, max: usize) -> Option<&'a [Value]> {
+        if !self.present() {
+            return None;
+        }
+        match self.get(key) {
+            None => None,
+            Some(Value::Array(a)) if a.len() <= max => Some(a),
+            Some(Value::Array(_)) => {
+                self.issues.push(issue::too_big("array", clamp(max), &[key]));
+                None
+            }
+            other => {
+                self.issues.push(issue::invalid_type("array", type_name(other), &[key]));
+                None
+            }
+        }
+    }
+
+    /// Takes over the issues of element `index` of the array `key`, prefixing their paths.
+    pub fn absorb(&mut self, key: &str, index: usize, element: Fields<'_>) {
+        for mut found in element.issues {
+            if let Some(path) = found.get_mut("path").and_then(Value::as_array_mut) {
+                path.splice(0..0, [json!(key), json!(index)]);
+            }
+            self.issues.push(found);
+        }
+    }
+
+    /// `value` as one of the `allowed` strings.
+    pub fn choice(&mut self, key: &str, value: &str, allowed: &[&'static str]) -> Option<&'static str> {
+        let found = allowed.iter().find(|a| **a == value).copied();
+        if found.is_none() {
+            self.issues.push(issue::invalid_value(allowed, &[key]));
+        }
+        found
+    }
+
     pub fn opt_bool(&mut self, key: &str) -> Option<bool> {
         if !self.present() {
             return None;
