@@ -19,7 +19,7 @@ use super::recipes::{TO_TASTE, UNITS};
 use crate::auth::MaybeUser;
 use crate::error::{ApiError, ApiResult};
 use crate::http::{no_content, AppState, JsonBody};
-use crate::matching::packages::packages;
+use crate::matching::packages::{packages, packs_used};
 use crate::matching::{ingredient_key, products_by_id, Catalog, Match, Product, Query};
 use crate::validate::{Fields, Str};
 
@@ -48,7 +48,7 @@ pub struct Line {
 }
 
 impl Line {
-    fn new(index: usize, mut wanted: Wanted) -> Self {
+    pub fn new(index: usize, mut wanted: Wanted) -> Self {
         let sources = wanted.source.take().into_iter().collect();
         Line { wanted, inputs: vec![index], sources }
     }
@@ -134,10 +134,13 @@ pub struct Candidate {
     name: String,
     packaging: Option<String>,
     thumbnail: Option<String>,
-    price: Option<String>,
+    pub price: Option<String>,
     packages: u32,
     /// False when the amount cannot be compared with the pack and `packages` is just one.
     calculated: bool,
+    /// The exact share of packs the amount takes up, for costs.
+    #[serde(skip)]
+    pub packs_used: Option<f64>,
 }
 
 impl Candidate {
@@ -153,6 +156,7 @@ impl Candidate {
             price: p.price_text.clone(),
             packages,
             calculated,
+            packs_used: packs_used(wanted.quantity, &wanted.unit, p),
         }
     }
 }
@@ -175,17 +179,17 @@ pub enum Source {
 pub struct Suggestion {
     name: String,
     /// The amount the packages were counted for.
-    quantity: Option<f64>,
-    unit: String,
+    pub quantity: Option<f64>,
+    pub unit: String,
     inputs: Vec<usize>,
     sources: Vec<String>,
     /// How the ingredient is remembered: equal for any case, accents or number.
     key: String,
-    pantry: bool,
-    source: Source,
+    pub pantry: bool,
+    pub source: Source,
     /// False when the suggestion deserves a second look.
     confident: bool,
-    product: Option<Candidate>,
+    pub product: Option<Candidate>,
     alternatives: Vec<Candidate>,
 }
 
@@ -247,15 +251,19 @@ pub async fn suggest(db: &PgPool, household: Uuid, lines: Vec<Line>) -> ApiResul
     let known: HashMap<Uuid, Product> = products_by_id(db, &ids).await?.into_iter().map(|p| (p.id, p)).collect();
     let catalog = Catalog::load(db, &store).await?;
 
+    // Many recipes share ingredients: each is ranked once. Only counting in pieces changes the order.
+    let mut rankings: HashMap<(String, bool), Vec<Match>> = HashMap::new();
     let suggestions = lines
         .into_iter()
         .zip(keys)
         .map(|(line, key)| {
             let wanted = &line.wanted;
-            let ranked = catalog.rank(Query::new(&wanted.name, &wanted.unit));
+            let ranked = rankings
+                .entry((wanted.name.clone(), wanted.unit == "ud"))
+                .or_insert_with(|| catalog.rank(Query::new(&wanted.name, &wanted.unit)));
             let picked = wanted.product_id.and_then(|id| known.get(&id));
             let remembered = memory.choices.get(&key).and_then(|id| known.get(id));
-            let favorite = Catalog::favorite(&ranked, &memory.favorites);
+            let favorite = Catalog::favorite(ranked, &memory.favorites);
             let best = ranked.first().filter(|m| m.suggestible());
             let (source, product, confident) = if let Some(p) = picked {
                 (Source::Picked, Some(p), true)

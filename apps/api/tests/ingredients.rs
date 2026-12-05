@@ -309,3 +309,84 @@ async fn a_batch_is_all_or_nothing_and_stays_in_the_household() {
     assert_eq!(res.status, StatusCode::NOT_FOUND);
     shop.close().await;
 }
+
+#[tokio::test]
+async fn estimates_the_cost_of_recipes() {
+    let shop = Shop::new().await;
+    // One euro each: a kilo of rice and half a litre's worth of milk by weight.
+    shop.product("Arroz redondo", 1.0, "Arroz").await;
+    let big = shop.product("Arroz integral", 2.0, "Arroz").await;
+    shop.product("Sal fina", 1.0, "Sal").await;
+    shop.choose(json!({ "name": "sal", "pantry": true })).await;
+    shop.app.call("PATCH", &format!("/households/{}", shop.home), Some(&shop.token), Some(json!({ "size": 6 }))).await;
+
+    let recipes = format!("/households/{}/recipes", shop.home);
+    let body = json!({ "name": "Arroz", "servings": 2, "ingredients": [
+        { "name": "arroz", "quantity": 300, "unit": "g" },
+        { "name": "arroz", "quantity": 200, "unit": "g" },
+        { "name": "sal", "quantity": 5, "unit": "g" },
+        { "name": "arroz", "quantity": 1, "unit": "cucharada" },
+        { "name": "arroz", "unit": "al gusto" },
+        { "name": "kriptonita", "quantity": 1, "unit": "g" },
+    ]});
+    let id = shop.app.call("POST", &recipes, Some(&shop.token), Some(body)).await.body["id"].as_str().unwrap().to_string();
+    let nothing = shop.app.call("POST", &recipes, Some(&shop.token), Some(json!({ "name": "Agua" }))).await.body["id"].clone();
+
+    let uri = format!("/recipes/{id}/cost");
+    let cost = shop.app.get(&uri, &shop.token).await.body;
+    assert_eq!(
+        cost["figures"],
+        json!({ "total": "0.50", "perServing": "0.25", "household": "1.50", "counted": 2, "excluded": 4 }),
+        "{cost}"
+    );
+    let shown: Vec<(Value, Value)> =
+        cost["lines"].as_array().unwrap().iter().map(|l| (l["cost"].clone(), l["excluded"].clone())).collect();
+    assert_eq!(
+        shown,
+        [
+            (json!("0.30"), Value::Null),
+            (json!("0.20"), Value::Null),
+            (Value::Null, json!("pantry")),
+            (Value::Null, json!("units")),
+            (Value::Null, json!("noQuantity")),
+            (Value::Null, json!("noProduct")),
+        ]
+    );
+
+    // Choosing another product changes the estimate: half the price per kilo.
+    shop.choose(json!({ "name": "arroz", "productId": big })).await;
+    assert_eq!(shop.app.get(&uri, &shop.token).await.body["figures"]["total"], "0.25");
+
+    let all = shop.app.get(&format!("/households/{}/recipe-costs", shop.home), &shop.token).await.body;
+    let of = |recipe: &Value| all.as_array().unwrap().iter().find(|c| &c["recipeId"] == recipe).unwrap().clone();
+    assert_eq!(of(&json!(id))["perServing"], "0.13");
+    assert_eq!((of(&nothing)["total"].clone(), of(&nothing)["counted"].clone()), (Value::Null, json!(0)));
+
+    let eve = shop.app.signup("Eve").await;
+    for uri in [uri, format!("/households/{}/recipe-costs", shop.home)] {
+        assert_eq!(shop.app.get(&uri, &eve).await.status, StatusCode::NOT_FOUND, "{uri}");
+    }
+    shop.close().await;
+}
+
+/// Fifty recipes against the real catalog (needs it ingested).
+#[tokio::test]
+async fn prices_fifty_recipes_quickly() {
+    let app = TestApp::new().await;
+    let token = app.signup("Cook").await;
+    let home = app.get("/households", &token).await.body[0]["id"].as_str().unwrap().to_string();
+    let names = ["arroz", "huevos", "leche", "ajo", "cebolla", "tomate", "pechuga de pollo", "aceite de oliva", "sal", "queso rallado"];
+    for i in 0..50 {
+        let ingredients: Vec<Value> =
+            (0..8).map(|j| json!({ "name": names[(i + j) % names.len()], "quantity": 100, "unit": "g" })).collect();
+        let body = json!({ "name": format!("Receta {i}"), "ingredients": ingredients });
+        app.call("POST", &format!("/households/{home}/recipes"), Some(&token), Some(body)).await;
+    }
+    let started = Instant::now();
+    let res = app.get(&format!("/households/{home}/recipe-costs"), &token).await;
+    let took = started.elapsed();
+    assert_eq!(res.status, StatusCode::OK, "{:?}", res.body);
+    assert_eq!(res.body.as_array().unwrap().len(), 50);
+    println!("50 recipes priced in {took:?}");
+    assert!(took.as_secs() < if cfg!(debug_assertions) { 5 } else { 1 }, "{took:?}");
+}
