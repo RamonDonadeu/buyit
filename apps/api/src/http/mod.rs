@@ -21,8 +21,12 @@ use crate::auth::google::{google_verifier, GoogleVerifier};
 use crate::auth::service::AuthService;
 use crate::config::Config;
 use crate::error::ApiError;
+use crate::photos::Photos;
 use crate::routes;
 use rate_limit::RateLimit;
+
+/// Photos are static files: only their failures are worth a log line.
+const PHOTO_ROUTE: &str = "/photos/{name}";
 
 /// Fastify's default body limit.
 const BODY_LIMIT: usize = 1024 * 1024;
@@ -33,12 +37,14 @@ pub struct AppState {
     pub config: Arc<Config>,
     pub auth: AuthService,
     pub verify_google: GoogleVerifier,
+    pub photos: Photos,
 }
 
 impl AppState {
     pub fn new(config: Config, db: PgPool, verify_google: Option<GoogleVerifier>) -> Self {
         let verify_google = verify_google.unwrap_or_else(|| google_verifier(config.google_client_ids.clone()));
-        AppState { auth: AuthService::new(db.clone(), config.jwt_secret.clone()), db, config: Arc::new(config), verify_google }
+        let photos = Photos::new(&config.photos_dir);
+        AppState { auth: AuthService::new(db.clone(), config.jwt_secret.clone()), db, config: Arc::new(config), verify_google, photos }
     }
 }
 
@@ -64,6 +70,8 @@ pub fn router(state: AppState) -> Router {
         .route("/households/{id}/invites", post(routes::households::create_invite))
         .route("/households/{id}/recipes", get(routes::recipes::list).post(routes::recipes::create))
         .route("/recipes/{id}", get(routes::recipes::detail).put(routes::recipes::update).delete(routes::recipes::remove))
+        .route("/recipes/{id}/photo", axum::routing::put(routes::recipes::set_photo).delete(routes::recipes::remove_photo))
+        .route(PHOTO_ROUTE, get(routes::recipes::photo))
         .route("/lists", get(routes::lists::list).post(routes::lists::create))
         .route("/lists/{id}", get(routes::lists::detail).patch(routes::lists::rename).delete(routes::lists::remove))
         .route("/lists/{id}/items", post(routes::lists::add_item))
@@ -148,7 +156,7 @@ async fn log_request(req: Request, next: Next) -> Response {
         let status = res.status().as_u16();
         let duration_ms = started.elapsed().as_millis() as u64;
         let route = res.extensions().get::<MatchedPath>().map_or("unmatched", |p| p.as_str());
-        if route != "/health" {
+        if route != "/health" && !(route == PHOTO_ROUTE && status < 400) {
             if status >= 500 {
                 tracing::error!(method = %method, route, status, duration_ms, "request failed");
             } else {

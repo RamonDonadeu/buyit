@@ -4,6 +4,7 @@ mod common;
 
 use axum::http::StatusCode;
 use common::TestApp;
+use listacompra_api::photos::Photos;
 use serde_json::{json, Value};
 
 async fn household(app: &TestApp, token: &str) -> String {
@@ -162,4 +163,98 @@ async fn searches_by_name_and_filters_by_tags() {
     assert_eq!(names(app.get(&format!("{base}?tags=Vegana,Cena"), &ana).await.body), ["Crema de calabacín"]);
     assert_eq!(app.get(&format!("{base}?q=nada"), &ana).await.body, json!([]));
     assert_eq!(app.get(&base, &ana).await.body[2]["ingredientCount"], 4);
+}
+
+/// A structurally valid JPEG with EXIF metadata; the API does not decode the pixels.
+fn jpeg(marker: u8) -> Vec<u8> {
+    let mut out = vec![0xFF, 0xD8, 0xFF, 0xE1, 0, 10];
+    out.extend_from_slice(b"Exif GPS");
+    out.extend_from_slice(&[0xFF, 0xC0, 0, 8, 8, 0, 10, 0, 20, 0]);
+    out.extend_from_slice(&[0xFF, 0xDA, 0, 3, 0, marker, 0xFF, 0xD9]);
+    out
+}
+
+#[tokio::test]
+async fn a_photo_is_stored_without_metadata_replaced_and_removed() {
+    let app = TestApp::new().await;
+    let ana = app.signup("Ana").await;
+    let home = household(&app, &ana).await;
+    let id = create(&app, &ana, &home, paella()).await["id"].as_str().unwrap().to_string();
+    let upload = format!("/recipes/{id}/photo");
+    let file = |name: &str| std::path::Path::new(&common::photos_dir()).join(name);
+
+    let (status, _, body) = app.bytes("PUT", &upload, Some(&ana), jpeg(1)).await;
+    assert_eq!(status, StatusCode::OK);
+    let first = serde_json::from_slice::<Value>(&body).unwrap()["photo"].as_str().unwrap().to_string();
+    assert_eq!(app.get(&format!("/households/{home}/recipes"), &ana).await.body[0]["photo"], first.as_str());
+
+    // Served without a session, cacheable forever and without the EXIF block.
+    let (status, headers, served) = app.bytes("GET", &format!("/photos/{first}"), None, vec![]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["content-type"], "image/jpeg");
+    assert_eq!(headers["cache-control"], "public, max-age=31536000, immutable");
+    assert_eq!(served.len(), jpeg(1).len() - 12);
+    assert!(!served.windows(4).any(|w| w == b"Exif"));
+
+    let (_, _, body) = app.bytes("PUT", &upload, Some(&ana), jpeg(2)).await;
+    let second = serde_json::from_slice::<Value>(&body).unwrap()["photo"].as_str().unwrap().to_string();
+    assert_ne!(first, second);
+    assert!(!file(&first).exists() && file(&second).exists());
+    assert_eq!(app.bytes("GET", &format!("/photos/{first}"), None, vec![]).await.0, StatusCode::NOT_FOUND);
+
+    // Editing the rest of the recipe keeps the photo.
+    app.call("PUT", &format!("/recipes/{id}"), Some(&ana), Some(paella())).await;
+    assert_eq!(app.get(&format!("/recipes/{id}"), &ana).await.body["photo"], second.as_str());
+
+    let (status, _, body) = app.bytes("DELETE", &upload, Some(&ana), vec![]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["photo"], Value::Null);
+    assert!(!file(&second).exists());
+
+    let (_, _, body) = app.bytes("PUT", &upload, Some(&ana), jpeg(3)).await;
+    let third = serde_json::from_slice::<Value>(&body).unwrap()["photo"].as_str().unwrap().to_string();
+    app.call("DELETE", &format!("/recipes/{id}"), Some(&ana), None).await;
+    assert!(!file(&third).exists());
+}
+
+#[tokio::test]
+async fn rejects_bad_uploads_and_outsiders() {
+    let app = TestApp::new().await;
+    let ana = app.signup("Ana").await;
+    let eve = app.signup("Eve").await;
+    let home = household(&app, &ana).await;
+    let id = create(&app, &ana, &home, paella()).await["id"].as_str().unwrap().to_string();
+    let upload = format!("/recipes/{id}/photo");
+    let error = |body: &[u8]| serde_json::from_slice::<Value>(body).unwrap()["error"].clone();
+
+    let (status, _, body) = app.bytes("PUT", &upload, Some(&ana), b"<script>alert(1)</script>".to_vec()).await;
+    assert_eq!((status, error(&body)), (StatusCode::BAD_REQUEST, json!("invalid_photo")));
+    for size in [1_000_001, 3_000_000] {
+        let (status, _, body) = app.bytes("PUT", &upload, Some(&ana), vec![0; size]).await;
+        assert_eq!((status, error(&body)), (StatusCode::PAYLOAD_TOO_LARGE, json!("payload_too_large")), "{size}");
+    }
+    assert_eq!(app.bytes("PUT", &upload, Some(&eve), jpeg(1)).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(app.bytes("DELETE", &upload, Some(&eve), vec![]).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(app.bytes("PUT", &upload, None, jpeg(1)).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(app.bytes("GET", "/photos/..%2F..%2Fetc%2Fpasswd", None, vec![]).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(app.get(&format!("/recipes/{id}"), &ana).await.body["photo"], Value::Null);
+}
+
+#[tokio::test]
+async fn sweeps_only_old_orphans() {
+    let dir = std::env::temp_dir().join(format!("sweep-{}", uuid::Uuid::new_v4().simple()));
+    let photos = Photos::new(&dir);
+    let kept = photos.save(b"kept").await.unwrap();
+    let orphan = photos.save(b"orphan").await.unwrap();
+    let recent = photos.save(b"recent").await.unwrap();
+    std::fs::write(dir.join("notes.txt"), "not ours").unwrap();
+    let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
+    for name in [&kept, &orphan, &"notes.txt".to_string()] {
+        std::fs::File::options().write(true).open(dir.join(name)).unwrap().set_modified(long_ago).unwrap();
+    }
+
+    assert_eq!(photos.sweep(&[kept.clone()].into()).await.unwrap(), 1);
+    assert!(dir.join(&kept).exists() && dir.join(&recent).exists() && dir.join("notes.txt").exists());
+    assert!(!dir.join(&orphan).exists());
+    std::fs::remove_dir_all(dir).unwrap();
 }

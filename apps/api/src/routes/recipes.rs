@@ -1,5 +1,7 @@
+use axum::body::Bytes;
+use axum::extract::rejection::BytesRejection;
 use axum::extract::{Path, RawQuery, State};
-use axum::http::StatusCode;
+use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Serialize;
@@ -11,6 +13,7 @@ use super::households::is_member;
 use crate::auth::MaybeUser;
 use crate::error::{ApiError, ApiResult};
 use crate::http::{no_content, query_map, AppState, JsonBody};
+use crate::photos::{clean_jpeg, MAX_BYTES};
 use crate::validate::{invalid, issue, js_len, js_trim, path_uuid, Fields, Str};
 
 pub const UNITS: [&str; 9] = ["g", "kg", "ml", "l", "ud", "cucharada", "cucharadita", "pizca", "al gusto"];
@@ -29,6 +32,7 @@ struct Summary {
     servings: i32,
     prep_minutes: Option<i32>,
     tags: Vec<String>,
+    photo: Option<String>,
     ingredient_count: i32,
 }
 
@@ -49,6 +53,8 @@ struct RecipeRow {
     steps: String,
     prep_minutes: Option<i32>,
     tags: Vec<String>,
+    /// File name, served by GET /photos/{name}.
+    photo: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -130,7 +136,7 @@ pub async fn accessible_recipe(db: &PgPool, user_id: Uuid, recipe_id: Uuid) -> A
 
 async fn load(db: &PgPool, id: Uuid) -> ApiResult<Recipe> {
     let row = sqlx::query_as::<_, RecipeRow>(
-        "select id, household_id, name, servings, steps, prep_minutes, tags from recipes where id = $1",
+        "select id, household_id, name, servings, steps, prep_minutes, tags, photo from recipes where id = $1",
     )
     .bind(id)
     .fetch_optional(db)
@@ -184,7 +190,7 @@ pub async fn list(
         return Err(ApiError::not_found());
     }
     let recipes = sqlx::query_as::<_, Summary>(
-        "select r.id, r.name, r.servings, r.prep_minutes, r.tags,
+        "select r.id, r.name, r.servings, r.prep_minutes, r.tags, r.photo,
                 (select count(*)::int from recipe_ingredients i where i.recipe_id = r.id) as ingredient_count
          from recipes r
          where r.household_id = $1 and r.tags @> $3
@@ -280,7 +286,94 @@ pub async fn remove(
     let uid = user.require()?;
     let id = path_uuid("id", &id)?;
     accessible_recipe(&s.db, uid, id).await?;
-    sqlx::query("delete from recipes where id = $1").bind(id).execute(&s.db).await?;
+    let photo: Option<Option<String>> = sqlx::query_scalar("delete from recipes where id = $1 returning photo")
+        .bind(id)
+        .fetch_optional(&s.db)
+        .await?;
+    if let Some(photo) = photo.flatten() {
+        s.photos.delete(&photo).await;
+    }
     tracing::info!(recipe_id = %id, "recipe deleted");
     Ok(no_content())
+}
+
+/// Points the recipe to another photo (or none) and returns the one it had. 404 if it is gone.
+async fn swap_photo(db: &PgPool, id: Uuid, photo: Option<&str>) -> ApiResult<Option<String>> {
+    let previous: Option<Option<String>> = sqlx::query_scalar(
+        "update recipes r set photo = $2, updated_at = now()
+         from (select id, photo from recipes where id = $1 for update) old
+         where r.id = old.id
+         returning old.photo",
+    )
+    .bind(id)
+    .bind(photo)
+    .fetch_optional(db)
+    .await?;
+    previous.ok_or_else(ApiError::not_found)
+}
+
+fn too_large() -> ApiError {
+    ApiError::new(413, "payload_too_large")
+}
+
+/// Sets the recipe's photo: the request body is the JPEG itself.
+pub async fn set_photo(
+    State(s): State<AppState>,
+    user: MaybeUser,
+    Path(id): Path<String>,
+    body: Result<Bytes, BytesRejection>,
+) -> ApiResult<Response> {
+    let uid = user.require()?;
+    let id = path_uuid("id", &id)?;
+    accessible_recipe(&s.db, uid, id).await?;
+    let body = body.map_err(|e| match e.status() {
+        StatusCode::PAYLOAD_TOO_LARGE => too_large(),
+        _ => ApiError::new(400, "invalid_photo"),
+    })?;
+    if body.len() > MAX_BYTES {
+        return Err(too_large());
+    }
+    let jpeg = clean_jpeg(&body).map_err(|_| ApiError::new(400, "invalid_photo"))?;
+    let name = s.photos.save(&jpeg).await.map_err(|err| {
+        tracing::error!(err = %err, recipe_id = %id, "photo not saved");
+        ApiError::new(500, "photo_not_saved")
+    })?;
+    match swap_photo(&s.db, id, Some(&name)).await {
+        Ok(previous) => {
+            if let Some(previous) = previous {
+                s.photos.delete(&previous).await;
+            }
+            tracing::info!(recipe_id = %id, size_bytes = jpeg.len(), "recipe photo saved");
+            Ok(Json(load(&s.db, id).await?).into_response())
+        }
+        Err(e) => {
+            s.photos.delete(&name).await;
+            Err(e)
+        }
+    }
+}
+
+pub async fn remove_photo(State(s): State<AppState>, user: MaybeUser, Path(id): Path<String>) -> ApiResult<Response> {
+    let uid = user.require()?;
+    let id = path_uuid("id", &id)?;
+    accessible_recipe(&s.db, uid, id).await?;
+    if let Some(previous) = swap_photo(&s.db, id, None).await? {
+        s.photos.delete(&previous).await;
+        tracing::info!(recipe_id = %id, "recipe photo removed");
+    }
+    Ok(Json(load(&s.db, id).await?).into_response())
+}
+
+/// Serves a photo to whoever knows its random name, so a plain image element can show it.
+pub async fn photo(State(s): State<AppState>, Path(name): Path<String>) -> ApiResult<Response> {
+    let data = s.photos.open(&name).await.map_err(|err| {
+        tracing::error!(err = %err, "photo not read");
+        ApiError::internal()
+    })?;
+    let headers = [
+        (header::CONTENT_TYPE, "image/jpeg"),
+        (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+    ];
+    Ok((headers, data.ok_or_else(ApiError::not_found)?).into_response())
 }

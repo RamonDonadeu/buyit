@@ -43,6 +43,7 @@ pub const MIGRATIONS: &[Migration] = &[
     migration!("0006_diet", 1794053294771),
     migration!("0007_ingest_runs", 1794763754559),
     migration!("0008_recipes", 1796493962358),
+    migration!("0009_recipe_photo", 1796495159867),
 ];
 
 const LOCK_KEY: i64 = 0x6c69_7374_6163_6f6d; // "listacom"
