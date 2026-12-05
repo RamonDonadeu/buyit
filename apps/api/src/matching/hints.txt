@@ -1,0 +1,109 @@
+# What a product name cannot tell about an ingredient, one per line:
+#   ingredient | subcategories where it is expected, separated by ";" | +preferred -avoided words
+# An ingredient takes the line with the most words that it contains, so "leche de coco" beats
+# "leche". Words are matched in singular, without accents.
+
+# Fruit and vegetables
+ajo | Verdura
+cebolla | Verdura | +seca -tierna
+tomate | Verdura | +pera +rama +ensalada -seco -cherry
+patata | Verdura | -brava -guarnicion
+zanahoria | Verdura
+pimiento | Verdura
+calabacin | Verdura
+calabaza | Verdura
+berenjena | Verdura
+pepino | Verdura
+puerro | Verdura
+brocoli | Verdura
+espinaca | Verdura; Fruta y verdura
+champinon | Verdura
+judia verde | Verdura; Fruta y verdura
+lechuga | Lechuga y ensalada preparada; Verdura
+perejil | Verdura; Especias
+limon | Fruta
+naranja | Fruta
+manzana | Fruta
+pera | Fruta
+platano | Fruta
+fresa | Fruta
+kiwi | Fruta
+aguacate | Fruta; Verdura
+
+# Meat and fish
+pollo | Aves y pollo
+pechuga pollo | Aves y pollo
+muslo pollo | Aves y pollo
+carne picada | Hamburguesas y picadas
+cerdo | Cerdo
+lomo cerdo | Cerdo
+ternera | Vacuno | +filete -hueso -carpaccio -tartar
+salmon | Pescado fresco; Pescado congelado; Pescado | -marinado -ahumado
+merluza | Pescado fresco; Pescado congelado; Pescado | -rebozada -empanada -varita
+gamba | Marisco; Pescado
+atun | Atún y otras conservas de pescado
+sardina | Atún y otras conservas de pescado; Pescado fresco
+
+# Cold cuts, cheese, eggs and dairy
+jamon serrano | Jamón serrano
+jamon cocido | Aves y jamón cocido
+jamon york | Aves y jamón cocido
+bacon | Bacón y salchichas
+queso | Queso curado, semicurado y tierno; Queso lonchas, rallado y en porciones | -untar
+queso rallado | Queso lonchas, rallado y en porciones
+queso fresco | Queso untable, fresco y especialidades
+mozzarella | Queso untable, fresco y especialidades; Queso lonchas, rallado y en porciones
+huevo | Huevos | +m +l -cocido -codorniz
+leche | Leche y bebidas vegetales | +entera +semidesnatada -condensada -evaporada -polvo -fresca
+leche coco | Leche y bebidas vegetales; Otras salsas
+mantequilla | Mantequilla y margarina | +sal
+nata | Leche y bebidas vegetales; Mantequilla y margarina; Yogures y postres infantiles; Flan y natillas | +cocinar -montada
+yogur | Yogures naturales y sabores; Yogures griegos
+
+# Pantry
+arroz | Arroz | +redondo -vaso -microonda
+pasta | Pasta y fideos
+macarron | Pasta y fideos
+espagueti | Pasta y fideos
+fideo | Pasta y fideos
+lenteja | Legumbres | +pardina
+garbanzo | Legumbres
+alubia | Legumbres
+maiz | Conservas de verdura y frutas
+guisante | Conservas de verdura y frutas; Fruta y verdura; Legumbres
+tomate frito | Tomate
+tomate triturado | Tomate
+caldo | Sopa y caldo
+aceite | Aceite, vinagre y sal
+aceite oliva | Aceite, vinagre y sal | +virgen +extra
+sal | Aceite, vinagre y sal | +fina -vinagre
+vinagre | Aceite, vinagre y sal | +vino
+pimienta | Especias
+pimenton | Especias | +dulce
+oregano | Especias
+comino | Especias
+canela | Especias
+mayonesa | Mayonesa, ketchup y mostaza
+ketchup | Mayonesa, ketchup y mostaza
+mostaza | Mayonesa, ketchup y mostaza
+salsa soja | Otras salsas
+azucar | Azúcar y edulcorante | +blanco -glas -moreno -cana -vainillado
+miel | Mermelada y miel
+chocolate | Chocolate | +negro +fundir -blanco
+cacao | Cacao soluble y chocolate a la taza | +puro
+cafe | Café molido y en grano; Café cápsula y monodosis; Café soluble y otras bebidas | +molido +molida -monodosis -capsula
+avena | Cereales
+nuez | Frutos secos y fruta desecada
+pasa | Frutos secos y fruta desecada
+almendra | Frutos secos y fruta desecada
+
+# Bakery and baking
+harina | Harina y preparado repostería | +trigo
+levadura | Harina y preparado repostería
+pan | Pan de horno | +barra -leche -pico -hamburguesa -perrito
+pan molde | Pan de molde y otras especialidades
+pan rallado | Pan tostado y rallado
+
+# Drinks used for cooking
+vino blanco | Vino blanco
+vino tinto | Vino tinto
