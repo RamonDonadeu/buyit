@@ -39,6 +39,14 @@
         }
       ],
       "expo-secure-store",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Buy It usa tus fotos para ponerlas en tus recetas.",
+          "cameraPermission": "Buy It usa la cámara para fotografiar tus recetas.",
+          "microphonePermission": false
+        }
+      ],
       "expo-font"
     ],
     "experiments": {
