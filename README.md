@@ -52,6 +52,11 @@ A mano: `listacompra-api ingest all`.
 
 En un móvil real, define `EXPO_PUBLIC_API_URL` (por ejemplo `http://IP-DE-TU-PC:3000`).
 
+## Fotos de recetas
+
+Se guardan como archivos en `PHOTOS_DIR` (volumen `photos` en Docker); la base de datos solo guarda
+el nombre. Copias de seguridad y restauración: `docs/DEPLOY.md`.
+
 ## Logs
 
 El API escribe una línea JSON por evento en stdout (`time`, `level`, `msg` y campos), con una
