@@ -6,7 +6,7 @@ use axum::extract::{Path, RawQuery, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use chrono::{Datelike, NaiveDate};
+use chrono::{Datelike, Days, NaiveDate, Weekday};
 use serde::Serialize;
 use serde_json::{json, Value};
 use sqlx::{PgPool, Postgres, Transaction};
@@ -297,6 +297,86 @@ pub async fn ingredients(State(s): State<AppState>, user: MaybeUser, Path(id): P
     .fetch_all(&s.db)
     .await?;
     Ok(Json(json!({ "ingredients": needed })).into_response())
+}
+
+/// Copies the entries and diners of the week before `week` (a Monday) onto it, weekday by weekday.
+/// Without `replace` only the meals that have nothing planned are filled; with it the week ends up
+/// as a copy. An empty previous week changes nothing. Repeating the call changes nothing more.
+pub async fn copy_previous_week(
+    State(s): State<AppState>,
+    user: MaybeUser,
+    Path(id): Path<String>,
+    JsonBody(body): JsonBody,
+) -> ApiResult<Response> {
+    let uid = user.require()?;
+    let household = member_of(&s.db, uid, &id).await?;
+    let mut f = Fields::new(&body);
+    let monday = day_field(&mut f, "week");
+    if monday.is_some_and(|d| d.weekday() != Weekday::Mon) {
+        f.custom("week must be a Monday");
+    }
+    let replace = f.opt_bool("replace").unwrap_or(false);
+    f.finish()?;
+    let monday = monday.unwrap();
+    let (from, previous, until) = (monday - Days::new(7), monday - Days::new(1), monday + Days::new(6));
+
+    let mut tx = s.db.begin().await?;
+    sqlx::query("select pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("menu-copy:{household}:{monday}"))
+        .execute(&mut *tx)
+        .await?;
+    let anything: bool = sqlx::query_scalar(
+        "select exists(select 1 from menu_entries where household_id = $1 and day between $2 and $3)",
+    )
+    .bind(household)
+    .bind(from)
+    .bind(previous)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !anything {
+        return Ok(Json(json!({ "copied": 0, "previousEmpty": true })).into_response());
+    }
+    if replace {
+        for table in ["menu_entries", "menu_diners"] {
+            sqlx::query(&format!("delete from {table} where household_id = $1 and day between $2 and $3"))
+                .bind(household)
+                .bind(monday)
+                .bind(until)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
+    // Diners first: both statements fill only the meals that have no entry yet.
+    sqlx::query(
+        "insert into menu_diners (household_id, day, meal, diners)
+         select d.household_id, d.day + 7, d.meal, d.diners from menu_diners d
+         where d.household_id = $1 and d.day between $2 and $3
+           and not exists (select 1 from menu_entries t
+                           where t.household_id = d.household_id and t.day = d.day + 7 and t.meal = d.meal)
+         on conflict (household_id, day, meal) do nothing",
+    )
+    .bind(household)
+    .bind(from)
+    .bind(previous)
+    .execute(&mut *tx)
+    .await?;
+    let copied = sqlx::query(
+        "insert into menu_entries (household_id, day, meal, position, recipe_id, text, created_by)
+         select e.household_id, e.day + 7, e.meal, e.position, e.recipe_id, e.text, $4 from menu_entries e
+         where e.household_id = $1 and e.day between $2 and $3
+           and not exists (select 1 from menu_entries t
+                           where t.household_id = e.household_id and t.day = e.day + 7 and t.meal = e.meal)",
+    )
+    .bind(household)
+    .bind(from)
+    .bind(previous)
+    .bind(uid)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    tx.commit().await?;
+    tracing::info!(copied, replace, "menu week copied");
+    Ok(Json(json!({ "copied": copied, "previousEmpty": false })).into_response())
 }
 
 #[cfg(test)]
