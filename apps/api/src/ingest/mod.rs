@@ -1,5 +1,6 @@
 pub mod categories;
 pub mod consum;
+pub mod dia;
 pub mod diet;
 pub mod mercadona;
 pub mod run;

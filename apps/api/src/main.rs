@@ -17,7 +17,7 @@ const USAGE: &str = "Usage: listacompra-api [command]
 Commands:
   serve                       Apply migrations, then serve the API (default)
   migrate                     Apply pending database migrations
-  ingest <mercadona|consum|all> [warehouse]
+  ingest <mercadona|consum|dia|all> [warehouse]
                               Download supermarket catalogs now (warehouse: Mercadona price zone)
   categories                  Rebuild the shared category tree and diet flags
   healthcheck                 Exit 0 if the local API answers GET /health (for Docker)";

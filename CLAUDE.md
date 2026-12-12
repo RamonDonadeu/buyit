@@ -18,7 +18,7 @@ docker compose up -d --build api         # rebuild the API after changing apps/a
 cd apps/mobile && npx expo start --web --port 8081   # never with CI=1: it disables reloading
 ```
 The API applies migrations on start. With a local Rust toolchain: `docker compose up -d db`, then
-`cd apps/api && cargo run -- serve`. CLI: `listacompra-api ingest <mercadona|consum|all>`,
+`cd apps/api && cargo run -- serve`. CLI: `listacompra-api ingest <mercadona|consum|dia|all>`,
 `listacompra-api categories` (inside the container: `docker compose exec api listacompra-api …`).
 
 ## Verify before saying done

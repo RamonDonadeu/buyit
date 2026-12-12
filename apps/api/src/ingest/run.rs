@@ -11,6 +11,7 @@ use sqlx::PgPool;
 
 use super::categories::refresh_categories;
 use super::consum::Consum;
+use super::dia::Dia;
 use super::diet::refresh_diet;
 use super::mercadona::Mercadona;
 use super::store::{ensure_store, save_products};
@@ -19,10 +20,10 @@ use crate::http::iso;
 
 /// Every store this API knows how to ingest, fresh for one run.
 pub fn all_sources(mercadona_warehouse: &str) -> Vec<Box<dyn StoreSource>> {
-    vec![Box::new(Mercadona::new(mercadona_warehouse)), Box::new(Consum::new())]
+    vec![Box::new(Mercadona::new(mercadona_warehouse)), Box::new(Consum::new()), Box::new(Dia::new())]
 }
 
-pub const SOURCE_IDS: [&str; 2] = ["mercadona", "consum"];
+pub const SOURCE_IDS: [&str; 3] = ["mercadona", "consum", "dia"];
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
