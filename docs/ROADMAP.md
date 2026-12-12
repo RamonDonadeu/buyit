@@ -11,6 +11,9 @@
 - [x] Favoritos (por usuario): deslizar o tocar la estrella; salen primero en Buscar y tienen su pantalla
 - [x] Eliminar listas (con confirmación) y "Devolver todo a la lista" (reponer lo comprado)
 - [x] Segundo supermercado: Consum (API pública con EAN). Dia, Carrefour y Alcampo bloquean (403)
+- [x] Third store: Dia (JSON embedded in category pages; its firewall accepts a bot agent with a
+      contact URL). Carrefour and Alcampo still block identified bots (see docs/design)
+- [x] Tracked refresh: only the prices of products in use, one request each (`ingest --tracked`)
 - [x] Pestaña Ofertas: ofertas de Consum y bajadas de precio de Mercadona, por tienda y mayor descuento
 - [x] Buscar: orden alfabético sin agrupar; favoritos primero solo al buscar texto
 - [x] Búsqueda por relevancia, desde el inicio de palabra, con plurales, sinónimos
