@@ -11,7 +11,7 @@ use anyhow::{bail, Context};
 use regex::Regex;
 use serde_json::Value;
 
-use super::types::{http_client, str_field, BoxFut, NormalizedProduct, StoreSource};
+use super::types::{fetch_each, http_client, str_field, BoxFut, NormalizedProduct, StoreSource};
 use crate::numfmt::{js_string, to_fixed};
 
 const BASE: &str = "https://www.dia.es";
@@ -238,8 +238,24 @@ impl StoreSource for Dia {
     fn next_batch(&mut self) -> BoxFut<'_, anyhow::Result<Option<Vec<NormalizedProduct>>>> {
         Box::pin(self.next())
     }
+    fn fetch_products<'a>(&'a mut self, external_ids: &'a [String]) -> BoxFut<'a, anyhow::Result<Vec<NormalizedProduct>>> {
+        Box::pin(async move {
+            let docs =
+                fetch_each(&self.http, "dia", external_ids, self.delay, |id| format!("{BASE}/api/v1/pdp-back/{id}")).await?;
+            Ok(docs.into_iter().filter_map(detail_to_item).map(|p| normalize_dia(p, &[])).collect())
+        })
+    }
 }
 
+/// A product page document (`/api/v1/pdp-back/<sku>`) in the shape of a listing item.
+pub fn detail_to_item(mut doc: Value) -> Option<Value> {
+    let mut p = doc.get_mut("product").map(Value::take).filter(Value::is_object)?;
+    let title = p.pointer("/primary_info/title").cloned().unwrap_or(Value::Null);
+    let image = p.pointer("/images/0").cloned().unwrap_or(Value::Null);
+    p["display_name"] = title;
+    p["image"] = image;
+    Some(p)
+}
 
 #[cfg(test)]
 mod tests {
@@ -323,6 +339,24 @@ mod tests {
         ]}}}});
         let links: Vec<String> = leaf_categories(&ctx).into_iter().map(|l| format!("{}>{}", l.group, l.name)).collect();
         assert_eq!(links, vec!["Frutas>Plátanos", "Sin hijos>Sin hijos", "Navidad>Entrantes"]);
+    }
+
+    #[test]
+    fn reads_a_product_page_like_a_listing_item() {
+        let doc = json!({ "cart": {}, "product": {
+            "sku_id": "1807",
+            "primary_info": { "title": "Piña en su jugo" },
+            "images": ["/product_images/1807/1807_ISO_0_ES.jpg", "/product_images/1807/1807_FRO_0_ES.jpg"],
+            "prices": { "measure_unit": "KILO", "price": 1.9, "price_per_unit": 4.62, "strikethrough_price": 2.06 },
+            "units_in_stock": 3
+        }});
+        let p = normalize_dia(detail_to_item(doc).unwrap(), &[]);
+        assert_eq!(p.external_id, "1807");
+        assert_eq!(p.name, "Piña en su jugo");
+        assert_eq!(p.thumbnail.as_deref(), Some("https://www.dia.es/product_images/1807/1807_ISO_0_ES.jpg"));
+        assert_eq!(p.price.as_deref(), Some("1.90"));
+        assert_eq!(p.regular_price.as_deref(), Some("2.06"));
+        assert!(detail_to_item(json!({ "error": "not found" })).is_none());
     }
 
     #[test]
