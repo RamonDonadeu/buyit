@@ -38,7 +38,8 @@ pub trait StoreSource: Send {
     fn next_batch(&mut self) -> BoxFut<'_, anyhow::Result<Option<Vec<NormalizedProduct>>>>;
 }
 
-pub const USER_AGENT: &str = "listacompra-ingestor/0.1";
+/// Honest bot identification with a contact URL: Dia's firewall rejects agents without one.
+pub const USER_AGENT: &str = "listacompra-ingestor/0.1 (+https://github.com/RamonDonadeu/buyit)";
 
 pub fn http_client() -> reqwest::Client {
     reqwest::Client::builder()
