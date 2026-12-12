@@ -15,6 +15,8 @@ pub struct Config {
     /// When to refresh the supermarket catalogs (cron syntax), or "off".
     pub ingest_cron: String,
     pub ingest_tz: String,
+    /// When to refresh only the prices of products people use (cron syntax), or "off".
+    pub ingest_tracked_cron: String,
     /// Mercadona price zone (mad1, bcn1, vlc1...).
     pub mercadona_warehouse: String,
     /// Which proxies may tell us the client IP through X-Forwarded-For.
@@ -63,6 +65,7 @@ impl Config {
             auth_rate_limit: auth_rate_limit.min(u32::MAX as u64) as u32,
             ingest_cron: var("INGEST_CRON").unwrap_or_else(|| "0 6 * * *".into()),
             ingest_tz: var("INGEST_TZ").unwrap_or_else(|| "Europe/Madrid".into()),
+            ingest_tracked_cron: var("INGEST_TRACKED_CRON").unwrap_or_else(|| "off".into()),
             mercadona_warehouse: var("MERCADONA_WAREHOUSE").unwrap_or_else(|| "mad1".into()),
             trust_proxy: TrustProxy::parse(&var("TRUST_PROXY").unwrap_or_default())?,
             db_pool_size: db_pool_size.min(100) as u32,
@@ -110,6 +113,7 @@ mod tests {
         assert_eq!(c.auth_rate_limit, 10);
         assert_eq!(c.ingest_cron, "0 6 * * *");
         assert_eq!(c.ingest_tz, "Europe/Madrid");
+        assert_eq!(c.ingest_tracked_cron, "off");
         assert_eq!(c.cors_origins, "*");
         assert_eq!(c.photos_dir, "data/photos");
         assert!(c.google_client_ids.is_empty());

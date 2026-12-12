@@ -45,6 +45,9 @@ El API descarga de nuevo los catálogos de todos los supermercados **cada día a
 - `INGEST_CRON=0 6 * * *` — diaria. Semanal (lunes): `0 6 * * 1`. Desactivar: `off` (también
   desactiva la primera descarga automática con el catálogo vacío).
 - `INGEST_TZ=Europe/Madrid`
+- `INGEST_TRACKED_CRON=off` — extra refresh of only the prices of products in use (lists,
+  favorites, recipe choices), one request per product; e.g. `0 13,19 * * *`. CLI:
+  `listacompra-api ingest all --tracked`.
 
 Si una descarga sigue en marcha cuando toca la siguiente, esa se salta. Si un supermercado
 falla (por ejemplo, porque cambió su web), los demás se actualizan igualmente y queda en el log.

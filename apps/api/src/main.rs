@@ -77,6 +77,8 @@ async fn migrate_only() -> anyhow::Result<()> {
 async fn serve() -> anyhow::Result<()> {
     let config = Config::from_env()?;
     let schedule = Schedule::parse(&config.ingest_cron, &config.ingest_tz)?;
+    let tracked_schedule =
+        Schedule::parse(&config.ingest_tracked_cron, &config.ingest_tz).context("invalid INGEST_TRACKED_CRON")?;
     let pool = connect(&config).await?;
 
     let interrupted = close_interrupted_runs(&pool).await?;
@@ -103,6 +105,16 @@ async fn serve() -> anyhow::Result<()> {
                 async move { r.run("scheduled").await }
             });
         }
+    }
+    if let Some(schedule) = tracked_schedule {
+        if let Some(next) = schedule.next_after(chrono::Utc::now()) {
+            tracing::info!(next_run = %next.to_rfc3339(), cron = %schedule.pattern, tz = %schedule.tz, "tracked products refresh scheduled");
+        }
+        let r = refresher.clone();
+        schedule::spawn(schedule, move || {
+            let r = r.clone();
+            async move { r.run_tracked("scheduled").await }
+        });
     }
 
     let addr = SocketAddr::from(([0, 0, 0, 0], config.port));
