@@ -11,18 +11,19 @@ use sqlx::PgPool;
 
 use super::categories::refresh_categories;
 use super::consum::Consum;
+use super::dia::Dia;
 use super::diet::refresh_diet;
 use super::mercadona::Mercadona;
-use super::store::{ensure_store, save_products};
+use super::store::{ensure_store, save_prices, save_products, tracked_external_ids};
 use super::types::StoreSource;
 use crate::http::iso;
 
 /// Every store this API knows how to ingest, fresh for one run.
 pub fn all_sources(mercadona_warehouse: &str) -> Vec<Box<dyn StoreSource>> {
-    vec![Box::new(Mercadona::new(mercadona_warehouse)), Box::new(Consum::new())]
+    vec![Box::new(Mercadona::new(mercadona_warehouse)), Box::new(Consum::new()), Box::new(Dia::new())]
 }
 
-pub const SOURCE_IDS: [&str; 2] = ["mercadona", "consum"];
+pub const SOURCE_IDS: [&str; 3] = ["mercadona", "consum", "dia"];
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -71,14 +72,52 @@ pub async fn run_ingest(
     trigger: Trigger,
     refresh_derived: bool,
 ) -> anyhow::Result<Vec<IngestResult>> {
-    let run_id: i64 = sqlx::query_scalar("insert into ingest_runs (trigger) values ($1) returning id")
+    record_run(db, trigger, Mode::Full, ingest_sources(db, sources, refresh_derived)).await
+}
+
+/// Refreshes only the prices of products people use (see `tracked_external_ids`), one request
+/// per product, recorded in ingest_runs with mode "tracked". For stores whose full catalog is too
+/// expensive to download every day.
+pub async fn run_tracked_refresh(
+    db: &PgPool,
+    sources: Vec<Box<dyn StoreSource>>,
+    trigger: Trigger,
+) -> anyhow::Result<Vec<IngestResult>> {
+    record_run(db, trigger, Mode::Tracked, refresh_tracked(db, sources)).await
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Mode {
+    /// The whole catalog.
+    Full,
+    /// Only the products people use.
+    Tracked,
+}
+
+impl Mode {
+    fn as_str(self) -> &'static str {
+        match self {
+            Mode::Full => "full",
+            Mode::Tracked => "tracked",
+        }
+    }
+}
+
+async fn record_run(
+    db: &PgPool,
+    trigger: Trigger,
+    mode: Mode,
+    work: impl std::future::Future<Output = anyhow::Result<Vec<IngestResult>>>,
+) -> anyhow::Result<Vec<IngestResult>> {
+    let run_id: i64 = sqlx::query_scalar("insert into ingest_runs (trigger, mode) values ($1, $2) returning id")
         .bind(trigger.as_str())
+        .bind(mode.as_str())
         .fetch_one(db)
         .await?;
     let started = Instant::now();
     let outcome = crate::logging::with_context("job_id", format!("ingest-{run_id}"), async {
-        tracing::info!(run_id, trigger = trigger.as_str(), "catalog refresh run started");
-        let outcome = ingest_sources(db, sources, refresh_derived).await;
+        tracing::info!(run_id, trigger = trigger.as_str(), mode = mode.as_str(), "catalog refresh run started");
+        let outcome = work.await;
         let duration_ms = started.elapsed().as_millis() as u64;
         match &outcome {
             Ok(results) => tracing::info!(run_id, status = run_status(results), duration_ms, "catalog refresh run finished"),
@@ -150,6 +189,38 @@ async fn ingest_sources(
     Ok(results)
 }
 
+async fn refresh_tracked(db: &PgPool, sources: Vec<Box<dyn StoreSource>>) -> anyhow::Result<Vec<IngestResult>> {
+    let mut results = Vec::with_capacity(sources.len());
+    for mut source in sources {
+        let id = source.id().to_string();
+        let mut r = IngestResult { store: id.clone(), ok: true, products: 0, price_changes: 0, error: None };
+        let outcome: anyhow::Result<usize> = async {
+            let ids = tracked_external_ids(db, &id).await?;
+            let products = source.fetch_products(&ids).await?;
+            r.products = products.len() as u64;
+            r.price_changes = save_prices(db, &id, products).await?;
+            Ok(ids.len())
+        }
+        .await;
+        match outcome {
+            Ok(tracked) => tracing::info!(
+                store = %id,
+                tracked,
+                refreshed = r.products,
+                price_changes = r.price_changes,
+                "tracked products refreshed"
+            ),
+            Err(e) => {
+                r.ok = false;
+                r.error = Some(e.to_string());
+                tracing::error!(store = %id, err = %e, "tracked products refresh failed");
+            }
+        }
+        results.push(r);
+    }
+    Ok(results)
+}
+
 /// Called when the API starts. A scheduled run still "running" lived in the previous API process,
 /// so it was cut short: close it as "interrupted". Manual runs (CLI) may legitimately be going on
 /// in another process; only those stuck for 6+ hours are closed.
@@ -168,6 +239,7 @@ pub async fn close_interrupted_runs(db: &PgPool) -> sqlx::Result<u64> {
 pub struct IngestRun {
     pub id: i64,
     pub trigger: String,
+    pub mode: String,
     pub status: String,
     #[serde(with = "iso")]
     pub started_at: DateTime<Utc>,
@@ -178,7 +250,7 @@ pub struct IngestRun {
 
 pub async fn recent_runs(db: &PgPool, limit: i64) -> sqlx::Result<Vec<IngestRun>> {
     sqlx::query_as::<_, IngestRun>(
-        "select id, trigger, status, started_at, finished_at, results from ingest_runs
+        "select id, trigger, mode, status, started_at, finished_at, results from ingest_runs
          order by started_at desc, id desc limit $1",
     )
     .bind(limit)

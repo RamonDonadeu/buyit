@@ -43,7 +43,7 @@ Dokploy writes these to `.env` next to the compose file; never commit real value
 | `CORS_ORIGINS` | no | Defaults to `https://buyit.radoca.xyz`. |
 | `GOOGLE_CLIENT_IDS` | no | OAuth client IDs accepted by the API; empty disables Google sign-in. |
 | `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` | no | Baked into the web build; needs a redeploy to change. |
-| `INGEST_CRON`, `INGEST_TZ`, `MERCADONA_WAREHOUSE` | no | Defaults: `0 6 * * *`, `Europe/Madrid`, `mad1`. |
+| `INGEST_CRON`, `INGEST_TZ`, `INGEST_TRACKED_CRON`, `MERCADONA_WAREHOUSE` | no | Defaults: `0 6 * * *`, `Europe/Madrid`, `off`, `mad1`. |
 | `LOG_LEVEL` | no | `debug`, `info` (default), `warn` or `error`. |
 
 `TRUST_PROXY` is fixed to `1` in `docker-compose.prod.yml` (nginx is the only proxy the API

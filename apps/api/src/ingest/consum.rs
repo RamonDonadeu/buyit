@@ -9,7 +9,7 @@ use regex::Regex;
 use serde_json::Value;
 use std::sync::LazyLock;
 
-use super::types::{http_client, str_field, BoxFut, NormalizedProduct, StoreSource};
+use super::types::{fetch_each, http_client, str_field, BoxFut, NormalizedProduct, StoreSource};
 use crate::numfmt::{js_number, to_fixed};
 
 const BASE: &str = "https://tienda.consum.es/api/rest/V1.0";
@@ -241,6 +241,13 @@ impl StoreSource for Consum {
     }
     fn next_batch(&mut self) -> BoxFut<'_, anyhow::Result<Option<Vec<NormalizedProduct>>>> {
         Box::pin(self.next())
+    }
+    fn fetch_products<'a>(&'a mut self, external_ids: &'a [String]) -> BoxFut<'a, anyhow::Result<Vec<NormalizedProduct>>> {
+        Box::pin(async move {
+            let docs = fetch_each(&self.http, "consum", external_ids, self.delay, |id| format!("{BASE}/catalog/product/{id}")).await?;
+            let now = Utc::now();
+            Ok(docs.into_iter().map(|p| normalize_consum(p, now)).collect())
+        })
     }
 }
 

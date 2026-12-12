@@ -29,6 +29,7 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS:-https://buyit.radoca.xyz}
       INGEST_CRON: ${INGEST_CRON:-0 6 * * *}
       INGEST_TZ: ${INGEST_TZ:-Europe/Madrid}
+      INGEST_TRACKED_CRON: ${INGEST_TRACKED_CRON:-off}
       MERCADONA_WAREHOUSE: ${MERCADONA_WAREHOUSE:-mad1}
       # nginx is the only proxy the API sees: it forwards a single-hop X-Forwarded-For.
       TRUST_PROXY: "1"

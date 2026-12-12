@@ -4,12 +4,14 @@
 mod common;
 
 use anyhow::anyhow;
-use listacompra_api::ingest::run::{close_interrupted_runs, recent_runs, run_ingest, IngestRun, Trigger};
+use listacompra_api::ingest::run::{close_interrupted_runs, recent_runs, run_ingest, run_tracked_refresh, IngestRun, Trigger};
 use listacompra_api::ingest::store::{ensure_store, save_products};
 use listacompra_api::ingest::types::{BoxFut, NormalizedProduct, StoreSource};
 use serde_json::json;
 use sqlx::PgPool;
+use std::sync::{Arc, Mutex as StdMutex};
 use tokio::sync::Mutex;
+use uuid::Uuid;
 
 // Runs are compared by "the latest one", so these tests must not interleave.
 static SERIAL: Mutex<()> = Mutex::const_new(());
@@ -156,6 +158,105 @@ async fn saves_batches_and_records_price_history_only_on_changes() {
             ("1".into(), Some("1.20".into()), Some("8400000000000".into()), 1),
             ("2".into(), Some("2.40".into()), Some("8400000000000".into()), 2),
             ("3".into(), None, Some("8400000000000".into()), 0),
+        ]
+    );
+}
+
+/// Serves prices only for the products it is asked about, recording which ones.
+struct Tracked {
+    store: String,
+    asked: Arc<StdMutex<Vec<String>>>,
+}
+
+impl StoreSource for Tracked {
+    fn id(&self) -> &str {
+        &self.store
+    }
+    fn name(&self) -> &str {
+        "Test"
+    }
+    fn next_batch(&mut self) -> BoxFut<'_, anyhow::Result<Option<Vec<NormalizedProduct>>>> {
+        Box::pin(async { Ok(None) })
+    }
+    fn fetch_products<'a>(&'a mut self, external_ids: &'a [String]) -> BoxFut<'a, anyhow::Result<Vec<NormalizedProduct>>> {
+        self.asked.lock().unwrap().extend(external_ids.iter().cloned());
+        // "2" is no longer sold: the store leaves it out.
+        let mut on_offer = product("1", Some("1.00"));
+        on_offer.name = "Renamed by the product page".into();
+        on_offer.available = false;
+        Box::pin(async move { Ok(vec![on_offer]) })
+    }
+}
+
+async fn product_id(db: &PgPool, store: &str, external_id: &str) -> Uuid {
+    sqlx::query_scalar("select id from products where store_id = $1 and external_id = $2")
+        .bind(store)
+        .bind(external_id)
+        .fetch_one(db)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn tracked_refresh_updates_only_the_prices_of_products_in_use() {
+    let _g = SERIAL.lock().await;
+    let db = common::pool().await;
+    let store = format!("test-{}", Uuid::new_v4());
+    ensure_store(&db, &store, "Test").await.unwrap();
+    save_products(&db, &store, vec![product("1", Some("1.20")), product("2", Some("2.00")), product("3", Some("3.00"))])
+        .await
+        .unwrap();
+    let household: Uuid =
+        sqlx::query_scalar("insert into households (name) values ('Tracked test') returning id").fetch_one(&db).await.unwrap();
+    let list: Uuid = sqlx::query_scalar("insert into lists (household_id, name) values ($1, 'Compra') returning id")
+        .bind(household)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    sqlx::query("insert into list_items (list_id, product_id, name) values ($1, $2, 'uno')")
+        .bind(list)
+        .bind(product_id(&db, &store, "1").await)
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query("insert into ingredient_choices (household_id, ingredient_key, store_id, product_id) values ($1, 'dos', $2, $3)")
+        .bind(household)
+        .bind(&store)
+        .bind(product_id(&db, &store, "2").await)
+        .execute(&db)
+        .await
+        .unwrap();
+
+    let asked = Arc::new(StdMutex::new(Vec::new()));
+    let source = Box::new(Tracked { store: store.clone(), asked: asked.clone() });
+    let results = run_tracked_refresh(&db, vec![source], Trigger::Manual).await.unwrap();
+    let run = last_run(&db).await;
+    let rows: Vec<(String, String, Option<String>, bool, i64)> = sqlx::query_as(
+        "select p.external_id, p.name, p.price::text, p.available,
+                (select count(*) from price_history h where h.product_id = p.id)
+         from products p where p.store_id = $1 order by p.external_id",
+    )
+    .bind(&store)
+    .fetch_all(&db)
+    .await
+    .unwrap();
+
+    forget(&db, run.id).await;
+    sqlx::query("delete from list_items where list_id = $1").bind(list).execute(&db).await.unwrap();
+    sqlx::query("delete from lists where id = $1").bind(list).execute(&db).await.unwrap();
+    sqlx::query("delete from households where id = $1").bind(household).execute(&db).await.unwrap();
+    sqlx::query("delete from products where store_id = $1").bind(&store).execute(&db).await.unwrap();
+    sqlx::query("delete from stores where id = $1").bind(&store).execute(&db).await.unwrap();
+
+    assert_eq!(*asked.lock().unwrap(), vec!["1", "2"]);
+    assert_eq!((run.mode.as_str(), run.status.as_str()), ("tracked", "succeeded"));
+    assert_eq!((results[0].products, results[0].price_changes), (1, 1));
+    assert_eq!(
+        rows,
+        vec![
+            ("1".into(), "Producto de prueba 1".into(), Some("1.00".into()), false, 2),
+            ("2".into(), "Producto de prueba 2".into(), Some("2.00".into()), true, 1),
+            ("3".into(), "Producto de prueba 3".into(), Some("3.00".into()), true, 1),
         ]
     );
 }

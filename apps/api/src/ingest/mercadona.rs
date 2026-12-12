@@ -7,7 +7,7 @@ use std::time::Duration;
 use anyhow::bail;
 use serde_json::Value;
 
-use super::types::{http_client, str_field, BoxFut, NormalizedProduct, StoreSource};
+use super::types::{fetch_each, http_client, str_field, BoxFut, NormalizedProduct, StoreSource};
 use crate::numfmt::{js_number, js_string, to_fixed};
 
 const BASE: &str = "https://tienda.mercadona.es/api";
@@ -138,6 +138,16 @@ impl StoreSource for Mercadona {
     }
     fn next_batch(&mut self) -> BoxFut<'_, anyhow::Result<Option<Vec<NormalizedProduct>>>> {
         Box::pin(self.next())
+    }
+    fn fetch_products<'a>(&'a mut self, external_ids: &'a [String]) -> BoxFut<'a, anyhow::Result<Vec<NormalizedProduct>>> {
+        Box::pin(async move {
+            let wh = &self.warehouse;
+            let docs = fetch_each(&self.http, "mercadona", external_ids, self.delay, |id| {
+                format!("{BASE}/products/{id}/?lang=es&wh={wh}")
+            })
+            .await?;
+            Ok(docs.into_iter().map(|p| normalize_product(p, &[])).collect())
+        })
     }
 }
 

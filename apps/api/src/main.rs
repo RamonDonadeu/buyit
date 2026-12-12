@@ -7,7 +7,7 @@ use anyhow::Context;
 use listacompra_api::config::{load_dotenv, Config};
 use listacompra_api::http::{router, AppState};
 use listacompra_api::photos;
-use listacompra_api::ingest::run::{all_sources, close_interrupted_runs, run_ingest, Trigger, SOURCE_IDS};
+use listacompra_api::ingest::run::{all_sources, close_interrupted_runs, run_ingest, run_tracked_refresh, Trigger, SOURCE_IDS};
 use listacompra_api::ingest::schedule::{self, Schedule};
 use listacompra_api::ingest::{categories, diet, Refresher};
 use listacompra_api::db;
@@ -17,8 +17,9 @@ const USAGE: &str = "Usage: listacompra-api [command]
 Commands:
   serve                       Apply migrations, then serve the API (default)
   migrate                     Apply pending database migrations
-  ingest <mercadona|consum|all> [warehouse]
-                              Download supermarket catalogs now (warehouse: Mercadona price zone)
+  ingest <mercadona|consum|dia|all> [warehouse] [--tracked]
+                              Download supermarket catalogs now (warehouse: Mercadona price zone;
+                              --tracked: only the prices of products people use)
   categories                  Rebuild the shared category tree and diet flags
   healthcheck                 Exit 0 if the local API answers GET /health (for Docker)";
 
@@ -40,7 +41,7 @@ fn main() -> ExitCode {
         match command {
             "serve" => serve().await.map(|_| true),
             "migrate" => migrate_only().await.map(|_| true),
-            "ingest" => ingest(args.get(1).map(String::as_str).unwrap_or("all"), args.get(2).cloned()).await,
+            "ingest" => ingest(&args[1..]).await,
             "categories" | "categories:refresh" => refresh_derived().await.map(|_| true),
             other => {
                 eprintln!("Unknown command {other:?}\n\n{USAGE}");
@@ -76,6 +77,8 @@ async fn migrate_only() -> anyhow::Result<()> {
 async fn serve() -> anyhow::Result<()> {
     let config = Config::from_env()?;
     let schedule = Schedule::parse(&config.ingest_cron, &config.ingest_tz)?;
+    let tracked_schedule =
+        Schedule::parse(&config.ingest_tracked_cron, &config.ingest_tz).context("invalid INGEST_TRACKED_CRON")?;
     let pool = connect(&config).await?;
 
     let interrupted = close_interrupted_runs(&pool).await?;
@@ -102,6 +105,16 @@ async fn serve() -> anyhow::Result<()> {
                 async move { r.run("scheduled").await }
             });
         }
+    }
+    if let Some(schedule) = tracked_schedule {
+        if let Some(next) = schedule.next_after(chrono::Utc::now()) {
+            tracing::info!(next_run = %next.to_rfc3339(), cron = %schedule.pattern, tz = %schedule.tz, "tracked products refresh scheduled");
+        }
+        let r = refresher.clone();
+        schedule::spawn(schedule, move || {
+            let r = r.clone();
+            async move { r.run_tracked("scheduled").await }
+        });
     }
 
     let addr = SocketAddr::from(([0, 0, 0, 0], config.port));
@@ -140,10 +153,13 @@ async fn shutdown_signal() {
     tracing::info!("server shutting down");
 }
 
-async fn ingest(which: &str, warehouse: Option<String>) -> anyhow::Result<bool> {
+async fn ingest(args: &[String]) -> anyhow::Result<bool> {
+    let tracked = args.iter().any(|a| a == "--tracked");
+    let mut positional = args.iter().filter(|a| !a.starts_with("--"));
+    let which = positional.next().map(String::as_str).unwrap_or("all");
     let mut config = Config::from_env()?;
-    if let Some(w) = warehouse {
-        config.mercadona_warehouse = w;
+    if let Some(w) = positional.next() {
+        config.mercadona_warehouse = w.clone();
     }
     let sources: Vec<_> =
         all_sources(&config.mercadona_warehouse).into_iter().filter(|s| which == "all" || s.id() == which).collect();
@@ -152,7 +168,11 @@ async fn ingest(which: &str, warehouse: Option<String>) -> anyhow::Result<bool> 
         return Ok(false);
     }
     let pool = connect(&config).await?;
-    let results = run_ingest(&pool, sources, Trigger::Manual, true).await?;
+    let results = if tracked {
+        run_tracked_refresh(&pool, sources, Trigger::Manual).await?
+    } else {
+        run_ingest(&pool, sources, Trigger::Manual, true).await?
+    };
     Ok(results.iter().all(|r| r.ok))
 }
 

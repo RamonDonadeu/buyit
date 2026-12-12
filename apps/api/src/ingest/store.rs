@@ -100,3 +100,75 @@ pub async fn save_products(db: &PgPool, store_id: &str, batch: Vec<NormalizedPro
     .await?;
     Ok(changed as u64)
 }
+
+/// External ids of this store's products that someone uses: on a list, a favorite, or the product
+/// chosen for a recipe ingredient. These are the ones a tracked refresh keeps up to date.
+pub async fn tracked_external_ids(db: &PgPool, store_id: &str) -> sqlx::Result<Vec<String>> {
+    sqlx::query_scalar(
+        "select p.external_id from products p
+         where p.store_id = $1 and p.id in (
+           select product_id from list_items where product_id is not null
+           union select product_id from favorites
+           union select product_id from ingredient_choices)
+         order by p.external_id",
+    )
+    .bind(store_id)
+    .fetch_all(db)
+    .await
+}
+
+/// Updates the price fields and availability of products already in the catalog, leaving names,
+/// photos and categories alone (single-product documents may describe them differently from the
+/// catalog listings). Records price history like `save_products`. Returns how many prices changed.
+pub async fn save_prices(db: &PgPool, store_id: &str, batch: Vec<NormalizedProduct>) -> sqlx::Result<u64> {
+    let rows: Vec<Value> = batch
+        .into_iter()
+        .map(|p| {
+            json!({
+                "external_id": p.external_id,
+                "price": p.price,
+                "regular_price": p.regular_price,
+                "reference_price": p.reference_price,
+                "reference_format": p.reference_format,
+                "available": p.available,
+            })
+        })
+        .collect();
+    if rows.is_empty() {
+        return Ok(0);
+    }
+    let changed: i64 = sqlx::query_scalar(
+        r#"
+        with input as (
+          select distinct on (external_id) * from jsonb_to_recordset($2::jsonb) as x(
+            external_id text, price numeric, regular_price numeric, reference_price numeric,
+            reference_format text, available boolean)
+        ),
+        old as (
+          select p.id, p.price::text as price
+          from products p join input i on i.external_id = p.external_id
+          where p.store_id = $1
+        ),
+        up as (
+          update products p set
+            price = i.price, regular_price = i.regular_price, reference_price = i.reference_price,
+            reference_format = i.reference_format, available = coalesce(i.available, true), updated_at = now()
+          from input i
+          where p.store_id = $1 and p.external_id = i.external_id
+          returning p.id, p.price
+        ),
+        hist as (
+          insert into price_history (product_id, price)
+          select up.id, up.price from up join old on old.id = up.id
+          where up.price is not null and old.price is distinct from up.price::text
+          returning 1
+        )
+        select count(*) from hist
+        "#,
+    )
+    .bind(store_id)
+    .bind(serde_json::to_string(&rows).expect("serializable batch"))
+    .fetch_one(db)
+    .await?;
+    Ok(changed as u64)
+}

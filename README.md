@@ -13,7 +13,7 @@ docs/ROADMAP.md  Fases y notas
 ```bash
 cp apps/api/.env.example apps/api/.env       # y pon un JWT_SECRET largo
 docker compose up -d                         # Postgres + API en http://localhost:3000
-docker compose exec api listacompra-api ingest all   # primera descarga de Mercadona y Consum (~10 min)
+docker compose exec api listacompra-api ingest all   # primera descarga de Mercadona, Consum y Dia (~15 min)
 npm run mobile                               # app (Expo)
 ```
 
@@ -33,7 +33,7 @@ El binario `listacompra-api` (en la imagen Docker: `docker compose exec api list
 
 - `serve` — migra y sirve el API (por defecto)
 - `migrate` — solo aplica migraciones
-- `ingest all` (o `ingest mercadona`, `ingest consum`; opcional: zona de precios de Mercadona, p. ej. `ingest mercadona bcn1`)
+- `ingest all` (o `ingest mercadona`, `ingest consum`, `ingest dia`; opcional: zona de precios de Mercadona, p. ej. `ingest mercadona bcn1`)
 - `categories` — recalcula el árbol común de categorías y los filtros de dieta
 - `healthcheck` — comprueba `GET /health` (lo usa el `HEALTHCHECK` de la imagen)
 
@@ -45,6 +45,9 @@ El API descarga de nuevo los catálogos de todos los supermercados **cada día a
 - `INGEST_CRON=0 6 * * *` — diaria. Semanal (lunes): `0 6 * * 1`. Desactivar: `off` (también
   desactiva la primera descarga automática con el catálogo vacío).
 - `INGEST_TZ=Europe/Madrid`
+- `INGEST_TRACKED_CRON=off` — extra refresh of only the prices of products in use (lists,
+  favorites, recipe choices), one request per product; e.g. `0 13,19 * * *`. CLI:
+  `listacompra-api ingest all --tracked`.
 
 Si una descarga sigue en marcha cuando toca la siguiente, esa se salta. Si un supermercado
 falla (por ejemplo, porque cambió su web), los demás se actualizan igualmente y queda en el log.
