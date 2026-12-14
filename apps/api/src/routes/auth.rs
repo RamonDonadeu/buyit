@@ -30,7 +30,10 @@ pub async fn google(State(s): State<AppState>, JsonBody(body): JsonBody) -> ApiR
     let mut f = Fields::new(&body);
     let id_token = f.req_str("idToken", Str::new(10, usize::MAX));
     f.finish()?;
-    let profile = (s.verify_google)(id_token.unwrap()).await.ok_or_else(|| ApiError::new(401, "invalid_token"))?;
+    let Some(profile) = (s.verify_google)(id_token.unwrap()).await else {
+        tracing::warn!("google sign-in rejected");
+        return Err(ApiError::new(401, "invalid_token"));
+    };
     Ok(Json(s.auth.login_with_google(&profile).await?).into_response())
 }
 
