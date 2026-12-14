@@ -40,7 +40,9 @@ restoring ──RESTORED──▶ signedIn ──SIGNED_OUT / EXPIRED──▶ s
 `api.restore()` returns `{kind: 'restored' | 'none' | 'unreachable'}`. Only a 4xx from
 `/auth/refresh` (other than 408/429) means "none" and deletes the saved token; network errors, 5xx,
 408 and 429 mean "unreachable" and keep it. Mid-session, `authed()` refreshes on a 401 and only
-dispatches `EXPIRED` when the server rejects the refresh.
+dispatches `EXPIRED` when the server rejects the refresh. If the saved token changed while the
+refresh was in flight (another tab rotated it), `restore()` retries once with the new one, and it
+only ever deletes the token that was rejected.
 
 ### Paged list
 ```
@@ -68,7 +70,7 @@ Hiding the install hint is a plain per-device flag, not a state.
 |---|---|---|---|
 | Catalog refresh run | `running` → `succeeded` / `partial` / `failed` / `interrupted` | `ingest_runs` table, `src/ingest/run.rs`; `GET /ingest/runs` | `tests/ingest_runs.rs` |
 | Scheduler | idle ⇄ running; a tick while running is skipped | `src/ingest/schedule.rs`, `Refresher` in `src/ingest/mod.rs` | `schedule.rs` (unit tests) |
-| Refresh token | active → revoked (rotation / logout) or expired | `refresh_tokens` (`revoked_at`, `expires_at`), `src/auth/service.rs` | `tests/auth.rs` |
+| Refresh token | active → revoked (rotation / logout) or expired; a rotated token (`replaced_at`) is accepted again for 60 s | `refresh_tokens` (`revoked_at`, `expires_at`), `src/auth/service.rs` | `tests/auth.rs` |
 | Household invite | valid → expired (7 days) | `household_invites.expires_at` | `tests/lists.rs` |
 | List item | to buy ⇄ in cart (`checked`) → removed | `list_items.checked` | `tests/lists.rs` |
 

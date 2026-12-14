@@ -85,6 +85,16 @@ async fn refresh_tokens_are_single_use_and_logout_revokes_them() {
     assert_ne!(first, second);
     assert_eq!(app.get("/me", rotated.body["accessToken"].as_str().unwrap()).await.status, StatusCode::OK);
 
+    // The client may never have received the rotation's answer: the old token works for a short while.
+    let retried = app.call("POST", "/auth/refresh", None, Some(json!({ "refreshToken": first }))).await;
+    assert_eq!(retried.status, StatusCode::OK);
+    assert_ne!(retried.body["refreshToken"], json!(second));
+
+    sqlx::query("update refresh_tokens set replaced_at = now() - interval '2 minutes' where token_hash = $1")
+        .bind(listacompra_api::auth::tokens::hash_token(first))
+        .execute(&app.db)
+        .await
+        .unwrap();
     let reused = app.call("POST", "/auth/refresh", None, Some(json!({ "refreshToken": first }))).await;
     assert_eq!((reused.status, reused.body), (StatusCode::UNAUTHORIZED, json!({ "error": "invalid_token" })));
 

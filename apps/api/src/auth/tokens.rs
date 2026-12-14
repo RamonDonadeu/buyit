@@ -6,6 +6,8 @@ use sha2::{Digest, Sha256};
 
 const ACCESS_TTL_SECS: i64 = 15 * 60;
 pub const REFRESH_TTL_DAYS: i64 = 60;
+/// How long a rotated refresh token is still accepted (see `AuthService::refresh`).
+pub const REFRESH_REUSE_GRACE_SECS: i64 = 60;
 
 #[derive(Serialize, Deserialize)]
 struct Claims {

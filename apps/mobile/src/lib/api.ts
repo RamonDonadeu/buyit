@@ -2,6 +2,7 @@ import { Platform } from 'react-native';
 import type { CostFigures, RecipeCost } from './machines/cost';
 import type { Ingredient, RecipeInput } from './machines/recipe-form';
 import type { Choice, MatchInput, Reviewed, Suggestion, Wanted } from './machines/review';
+import { refreshRejected } from './machines/session';
 import type { Meal, Menu } from './machines/week';
 import { storage } from './storage';
 
@@ -206,7 +207,7 @@ export const api = {
     request<Session>('/auth/google', { method: 'POST', body: JSON.stringify({ idToken }) }).then(persist),
 
   /** Resumes the session from the stored refresh token. */
-  async restore(): Promise<RestoreResult> {
+  async restore(retried = false): Promise<RestoreResult> {
     const refreshToken = await storage.get(REFRESH_KEY);
     if (!refreshToken) return { kind: 'none' };
     try {
@@ -219,7 +220,10 @@ export const api = {
       // The server said no (expired, revoked, malformed): the session is over, drop the token.
       // 408/429 are "try again later", like a network failure.
       if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429) {
-        await storage.remove(REFRESH_KEY);
+        const stored = await storage.get(REFRESH_KEY);
+        if (!retried && refreshRejected(refreshToken, stored) === 'retry') return api.restore(true);
+        // Never delete a newer token another tab saved: only the one that was rejected.
+        if (stored === refreshToken) await storage.remove(REFRESH_KEY);
         return { kind: 'none' };
       }
       // Network failure, 5xx, rate limit…: we just couldn't ask. Keep the token.

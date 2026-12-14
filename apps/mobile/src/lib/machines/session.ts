@@ -55,6 +55,14 @@ export type RestoreOutcome =
   | { kind: 'none' } // no saved session, or the server rejected it
   | { kind: 'unreachable' }; // could not ask the server (offline / server down): keep the session
 
+/**
+ * The server rejected the refresh token we sent. Another tab or window sharing the same storage may
+ * have rotated it in the meantime: if a different token is saved now, try that one before giving up.
+ */
+export function refreshRejected(sent: string, stored: string | null): 'retry' | 'signOut' {
+  return stored !== null && stored !== sent ? 'retry' : 'signOut';
+}
+
 export function restoreEvent(outcome: RestoreOutcome): SessionEvent {
   switch (outcome.kind) {
     case 'restored':
