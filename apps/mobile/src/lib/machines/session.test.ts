@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { initialSession, restoreEvent, sessionReducer, type SessionEvent, type SessionState } from './session';
+import { initialSession, refreshRejected, restoreEvent, sessionReducer, type SessionEvent, type SessionState } from './session';
 
 const user = { id: 'u1', email: 'a@b.c', name: 'Ana', avatarUrl: null, plan: 'free' };
 const run = (events: SessionEvent[], from: SessionState = initialSession) => events.reduce(sessionReducer, from);
@@ -39,5 +39,16 @@ describe('session machine', () => {
     expect(sessionReducer(signedOut, { type: 'EXPIRED' })).toBe(signedOut);
     // A login can't race the initial restore.
     expect(sessionReducer(initialSession, { type: 'SIGNED_IN', user })).toBe(initialSession);
+  });
+});
+
+describe('rejected refresh', () => {
+  it('signs out when the rejected token is still the saved one', () => {
+    expect(refreshRejected('t1', 't1')).toBe('signOut');
+    expect(refreshRejected('t1', null)).toBe('signOut');
+  });
+
+  it('retries with the newer token another tab saved meanwhile', () => {
+    expect(refreshRejected('t1', 't2')).toBe('retry');
   });
 });

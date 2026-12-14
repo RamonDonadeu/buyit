@@ -40,7 +40,9 @@ restoring ──RESTORED──▶ signedIn ──SIGNED_OUT / EXPIRED──▶ s
 `api.restore()` returns `{kind: 'restored' | 'none' | 'unreachable'}`. Only a 4xx from
 `/auth/refresh` (other than 408/429) means "none" and deletes the saved token; network errors, 5xx,
 408 and 429 mean "unreachable" and keep it. Mid-session, `authed()` refreshes on a 401 and only
-dispatches `EXPIRED` when the server rejects the refresh.
+dispatches `EXPIRED` when the server rejects the refresh. If the saved token changed while the
+refresh was in flight (another tab rotated it), `restore()` retries once with the new one, and it
+only ever deletes the token that was rejected.
 
 ### Paged list
 ```
