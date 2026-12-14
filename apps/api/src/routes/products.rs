@@ -346,6 +346,7 @@ pub async fn add_favorite(
         .bind(product_id)
         .execute(&s.db)
         .await?;
+    tracing::debug!(user_id = %uid, product_id = %product_id, "favorite added");
     Ok(no_content())
 }
 
@@ -362,6 +363,7 @@ pub async fn remove_favorite(
         .bind(product_id)
         .execute(&s.db)
         .await?;
+    tracing::debug!(user_id = %uid, product_id = %product_id, "favorite removed");
     Ok(no_content())
 }
 

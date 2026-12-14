@@ -123,6 +123,7 @@ async fn ensure_household(db: &PgPool, user_id: Uuid) -> ApiResult<Vec<Household
             .bind(user_id)
             .execute(&mut *tx)
             .await?;
+        tracing::info!(household_id = %hid, user_id = %user_id, "personal household created");
     }
     tx.commit().await?;
     list_households(db, user_id).await
@@ -167,6 +168,13 @@ pub async fn update(
         }
     }
     if name.is_some() || size.is_some() || store.is_some() {
+        tracing::info!(
+            household_id = %id,
+            name_changed = name.is_some(),
+            size,
+            preferred_store_id = store.as_deref(),
+            "household updated"
+        );
         sqlx::query(
             "update households set name = coalesce($2, name), size = coalesce($3, size),
                     preferred_store_id = coalesce($4, preferred_store_id)
@@ -213,6 +221,7 @@ pub async fn create_invite(
     .bind(INVITE_TTL_DAYS)
     .fetch_one(&s.db)
     .await?;
+    tracing::info!(household_id = %id, "household invite created");
     Ok((StatusCode::CREATED, Json(Invite { code, expires_at })).into_response())
 }
 
@@ -226,11 +235,19 @@ pub async fn join(State(s): State<AppState>, user: MaybeUser, JsonBody(body): Js
             .bind(code.unwrap().to_uppercase())
             .fetch_optional(&s.db)
             .await?;
-    let household = household.ok_or_else(|| ApiError::new(404, "invalid_code"))?;
-    sqlx::query("insert into household_members (household_id, user_id) values ($1, $2) on conflict do nothing")
+    let Some(household) = household else {
+        // Many of these in a row from one user means someone is guessing codes.
+        tracing::warn!(user_id = %uid, "household invite code rejected");
+        return Err(ApiError::new(404, "invalid_code"));
+    };
+    let joined = sqlx::query("insert into household_members (household_id, user_id) values ($1, $2) on conflict do nothing")
         .bind(household)
         .bind(uid)
         .execute(&s.db)
-        .await?;
+        .await?
+        .rows_affected();
+    if joined > 0 {
+        tracing::info!(household_id = %household, user_id = %uid, "user joined household");
+    }
     find_household(&s.db, uid, household).await
 }

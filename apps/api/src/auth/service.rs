@@ -71,6 +71,7 @@ impl AuthService {
         .fetch_one(&self.db)
         .await
         .map_err(|e| if is_unique_violation(&e) { ApiError::new(409, "email_taken") } else { e.into() })?;
+        tracing::info!(user_id = %user.id, method = "password", "user registered");
         self.issue_session(user).await
     }
 
@@ -82,15 +83,18 @@ impl AuthService {
         let Some((id, password_hash)) = row else {
             // Hash anyway so response time doesn't reveal whether the email exists.
             hash_password(password).await;
+            tracing::warn!(reason = "unknown_email", "login rejected");
             return Err(ApiError::new(401, "invalid_credentials"));
         };
         let Some(password_hash) = password_hash else {
             return Err(ApiError::new(400, "use_google"));
         };
         if !verify_password(&password_hash, password).await {
+            tracing::warn!(user_id = %id, reason = "wrong_password", "login rejected");
             return Err(ApiError::new(401, "invalid_credentials"));
         }
         let user = self.get_user(id).await?.ok_or_else(|| ApiError::new(401, "invalid_credentials"))?;
+        tracing::info!(user_id = %user.id, method = "password", "user logged in");
         self.issue_session(user).await
     }
 
@@ -101,7 +105,10 @@ impl AuthService {
             .fetch_optional(&self.db)
             .await?;
         let user = match by_sub {
-            Some(u) => u,
+            Some(u) => {
+                tracing::info!(user_id = %u.id, method = "google", "user logged in");
+                u
+            }
             None => {
                 // Google verified this email, so it is safe to link to an existing local account.
                 let linked = sqlx::query_as::<_, PublicUser>(&format!(
@@ -113,9 +120,12 @@ impl AuthService {
                 .fetch_optional(&self.db)
                 .await?;
                 match linked {
-                    Some(u) => u,
+                    Some(u) => {
+                        tracing::info!(user_id = %u.id, "google account linked to existing user");
+                        u
+                    }
                     None => {
-                        sqlx::query_as::<_, PublicUser>(&format!(
+                        let u = sqlx::query_as::<_, PublicUser>(&format!(
                             "insert into users (email, name, google_sub, avatar_url) values ($1, $2, $3, $4) returning {USER_COLS}"
                         ))
                         .bind(&email)
@@ -123,7 +133,9 @@ impl AuthService {
                         .bind(&p.sub)
                         .bind(&p.picture)
                         .fetch_one(&self.db)
-                        .await?
+                        .await?;
+                        tracing::info!(user_id = %u.id, method = "google", "user registered");
+                        u
                     }
                 }
             }
@@ -142,8 +154,13 @@ impl AuthService {
         .fetch_optional(&self.db)
         .await?;
         let invalid = || ApiError::new(401, "invalid_token");
-        let (user_id, expired) = row.ok_or_else(invalid)?;
+        let Some((user_id, expired)) = row else {
+            // A revoked token presented again can be a stolen token being replayed.
+            tracing::warn!(reason = "unknown_or_revoked", "refresh token rejected");
+            return Err(invalid());
+        };
         if expired {
+            tracing::warn!(user_id = %user_id, reason = "expired", "refresh token rejected");
             return Err(invalid());
         }
         let user = self.get_user(user_id).await?.ok_or_else(invalid)?;
@@ -151,10 +168,12 @@ impl AuthService {
     }
 
     pub async fn logout(&self, raw: &str) -> ApiResult<()> {
-        sqlx::query("update refresh_tokens set revoked_at = now() where token_hash = $1 and revoked_at is null")
+        let revoked = sqlx::query("update refresh_tokens set revoked_at = now() where token_hash = $1 and revoked_at is null")
             .bind(hash_token(raw))
             .execute(&self.db)
-            .await?;
+            .await?
+            .rows_affected();
+        tracing::info!(revoked_sessions = revoked, "user logged out");
         Ok(())
     }
 

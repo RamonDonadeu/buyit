@@ -77,6 +77,9 @@ async fn serve() -> anyhow::Result<()> {
     let config = Config::from_env()?;
     let schedule = Schedule::parse(&config.ingest_cron, &config.ingest_tz)?;
     let pool = connect(&config).await?;
+    if config.google_client_ids.is_empty() {
+        tracing::warn!("GOOGLE_CLIENT_IDS is empty: google sign-in is disabled");
+    }
 
     let interrupted = close_interrupted_runs(&pool).await?;
     if interrupted > 0 {

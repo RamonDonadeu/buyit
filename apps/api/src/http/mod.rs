@@ -102,8 +102,13 @@ pub fn router(state: AppState) -> Router {
     api.layer(DefaultBodyLimit::max(BODY_LIMIT))
         .layer(cors(&state.config.cors_origins))
         .layer(middleware::from_fn(preflight_no_content))
-        .layer(CatchPanicLayer::custom(|_| {
-            tracing::error!("request handler panicked");
+        .layer(CatchPanicLayer::custom(|panic: Box<dyn std::any::Any + Send>| {
+            let err = panic
+                .downcast_ref::<String>()
+                .map(String::as_str)
+                .or_else(|| panic.downcast_ref::<&str>().copied())
+                .unwrap_or("unknown panic payload");
+            tracing::error!(err, "request handler panicked");
             ApiError::internal().into_response()
         }))
         .layer(middleware::from_fn(log_request))

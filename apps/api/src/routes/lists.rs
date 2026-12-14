@@ -174,6 +174,7 @@ pub async fn create(State(s): State<AppState>, user: MaybeUser, JsonBody(body): 
     .bind(uid)
     .fetch_one(&s.db)
     .await?;
+    tracing::info!(list_id = %list.id, household_id = %household_id, "list created");
     Ok((StatusCode::CREATED, Json(list)).into_response())
 }
 
@@ -205,6 +206,7 @@ pub async fn rename(
     f.finish()?;
     let name = name.unwrap();
     sqlx::query("update lists set name = $2 where id = $1").bind(list.id).bind(&name).execute(&s.db).await?;
+    tracing::info!(list_id = %list.id, "list renamed");
     Ok(Json(json!({ "id": list.id, "name": name, "householdId": list.household_id })).into_response())
 }
 
@@ -217,6 +219,7 @@ pub async fn remove(
     let uid = user.require()?;
     let list = accessible_list(&s.db, uid, path_uuid("id", &id)?).await?;
     sqlx::query("delete from lists where id = $1").bind(list.id).execute(&s.db).await?;
+    tracing::info!(list_id = %list.id, household_id = %list.household_id, "list deleted");
     Ok(no_content())
 }
 
@@ -255,6 +258,7 @@ pub async fn add_item(
         .fetch_optional(&s.db)
         .await?;
         if let Some(existing) = existing {
+            tracing::debug!(list_id = %list.id, item_id = %existing, "existing list item quantity increased");
             return Ok(Json(json!({ "id": existing })).into_response());
         }
         let item = sqlx::query_as::<_, ItemRow>(&format!(
@@ -331,7 +335,12 @@ pub async fn clear_checked(
 ) -> ApiResult<Response> {
     let uid = user.require()?;
     let list = accessible_list(&s.db, uid, path_uuid("id", &id)?).await?;
-    sqlx::query("delete from list_items where list_id = $1 and checked").bind(list.id).execute(&s.db).await?;
+    let removed = sqlx::query("delete from list_items where list_id = $1 and checked")
+        .bind(list.id)
+        .execute(&s.db)
+        .await?
+        .rows_affected();
+    tracing::info!(list_id = %list.id, removed, "checked items cleared");
     Ok(no_content())
 }
 
@@ -349,5 +358,6 @@ pub async fn uncheck_all(
         .execute(&s.db)
         .await?
         .rows_affected();
+    tracing::info!(list_id = %list.id, restored, "checked items restored");
     Ok(Json(json!({ "restored": restored })).into_response())
 }
