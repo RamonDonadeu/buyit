@@ -100,7 +100,8 @@ pub async fn refresh_diet(db: &PgPool) -> sqlx::Result<()> {
              {food} and (({meat_fish} and not {plant_based}) or ({animal} and not {plant_based} and not {plant_alternative})),
              false)"
     );
-    sqlx::query(&sql)
+    let started = std::time::Instant::now();
+    let updated = sqlx::query(&sql)
         .bind(PLANT_BASED)
         .bind(PLANT_BASED_FALSE_FRIENDS)
         .bind(PLANT_DAIRY_ALTERNATIVE)
@@ -112,7 +113,8 @@ pub async fn refresh_diet(db: &PgPool) -> sqlx::Result<()> {
         .bind(owned(NON_FOOD_CAT1))
         .bind(PET_WORDS)
         .execute(db)
-        .await?;
-    tracing::info!("diet flags refreshed");
+        .await?
+        .rows_affected();
+    tracing::info!(products = updated, duration_ms = started.elapsed().as_millis() as u64, "diet flags refreshed");
     Ok(())
 }

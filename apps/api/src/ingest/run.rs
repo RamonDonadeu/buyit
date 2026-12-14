@@ -98,11 +98,15 @@ pub async fn run_ingest(
             Ok(results)
         }
         Err(e) => {
-            let _ = sqlx::query("update ingest_runs set status = 'failed', finished_at = now(), results = $2 where id = $1")
+            let marked = sqlx::query("update ingest_runs set status = 'failed', finished_at = now(), results = $2 where id = $1")
                 .bind(run_id)
                 .bind(json!({ "error": e.to_string() }))
                 .execute(db)
                 .await;
+            if let Err(db_err) = marked {
+                // The run stays "running" until the next restart closes it as interrupted.
+                tracing::warn!(run_id, err = %db_err, "catalog refresh run not marked as failed");
+            }
             Err(e)
         }
     }
@@ -118,21 +122,36 @@ async fn ingest_sources(
         let id = source.id().to_string();
         ensure_store(db, &id, source.name()).await?;
         let mut r = IngestResult { store: id.clone(), ok: true, products: 0, price_changes: 0, error: None };
+        let started = Instant::now();
+        let mut batches: u64 = 0;
         let outcome: anyhow::Result<()> = async {
             while let Some(batch) = source.next_batch().await? {
                 let n = batch.len() as u64;
                 r.price_changes += save_products(db, &id, batch).await?;
                 r.products += n;
+                batches += 1;
             }
             Ok(())
         }
         .await;
+        let duration_ms = started.elapsed().as_millis() as u64;
         match outcome {
-            Ok(()) => tracing::info!(store = %id, products = r.products, price_changes = r.price_changes, "store catalog ingested"),
+            Ok(()) if r.products == 0 => {
+                // An empty catalog almost always means the store changed its API, not that it sells nothing.
+                tracing::warn!(store = %id, batches, duration_ms, "store catalog ingest returned no products");
+            }
+            Ok(()) => tracing::info!(
+                store = %id,
+                products = r.products,
+                price_changes = r.price_changes,
+                batches,
+                duration_ms,
+                "store catalog ingested"
+            ),
             Err(e) => {
                 r.ok = false;
                 r.error = Some(e.to_string());
-                tracing::error!(store = %id, products = r.products, err = %e, "store catalog ingest failed");
+                tracing::error!(store = %id, products = r.products, batches, duration_ms, err = format!("{e:#}"), "store catalog ingest failed");
             }
         }
         results.push(r);
