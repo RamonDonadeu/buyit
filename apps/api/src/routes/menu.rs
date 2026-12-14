@@ -256,7 +256,7 @@ pub async fn set_diners(State(s): State<AppState>, user: MaybeUser, Path(id): Pa
         }
         None => "delete from menu_diners where household_id = $1 and day = $2 and meal = $3 and $4::int is null",
     };
-    sqlx::query(query).bind(household).bind(day).bind(&meal).bind(diners.map(|d| d as i32)).execute(&s.db).await?;
+    sqlx::query(query).bind(household).bind(day).bind(meal).bind(diners.map(|d| d as i32)).execute(&s.db).await?;
     tracing::info!(household_id = %household, day = %day, meal = %meal, diners, "menu diners set");
     Ok(no_content())
 }
