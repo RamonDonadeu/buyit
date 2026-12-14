@@ -68,7 +68,7 @@ Hiding the install hint is a plain per-device flag, not a state.
 |---|---|---|---|
 | Catalog refresh run | `running` → `succeeded` / `partial` / `failed` / `interrupted` | `ingest_runs` table, `src/ingest/run.rs`; `GET /ingest/runs` | `tests/ingest_runs.rs` |
 | Scheduler | idle ⇄ running; a tick while running is skipped | `src/ingest/schedule.rs`, `Refresher` in `src/ingest/mod.rs` | `schedule.rs` (unit tests) |
-| Refresh token | active → revoked (rotation / logout) or expired | `refresh_tokens` (`revoked_at`, `expires_at`), `src/auth/service.rs` | `tests/auth.rs` |
+| Refresh token | active → revoked (rotation / logout) or expired; a rotated token (`replaced_at`) is accepted again for 60 s | `refresh_tokens` (`revoked_at`, `expires_at`), `src/auth/service.rs` | `tests/auth.rs` |
 | Household invite | valid → expired (7 days) | `household_invites.expires_at` | `tests/lists.rs` |
 | List item | to buy ⇄ in cart (`checked`) → removed | `list_items.checked` | `tests/lists.rs` |
 

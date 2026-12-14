@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use super::google::GoogleProfile;
 use super::passwords::{hash_password, verify_password};
-use super::tokens::{hash_token, new_refresh_token, sign_access_token, REFRESH_TTL_DAYS};
+use super::tokens::{hash_token, new_refresh_token, sign_access_token, REFRESH_REUSE_GRACE_SECS, REFRESH_TTL_DAYS};
 use crate::error::{is_unique_violation, ApiError, ApiResult};
 
 #[derive(Serialize, sqlx::FromRow, Clone, Debug)]
@@ -144,17 +144,25 @@ impl AuthService {
     }
 
     /// Rotates the refresh token: the old one is revoked and a new pair is returned.
+    ///
+    /// A token rotated less than `REFRESH_REUSE_GRACE_SECS` ago is accepted again: when the client
+    /// never receives the rotation's answer (connection cut, page reloaded, two tabs refreshing at
+    /// once) its only token is the old one, and rejecting it would log the user out.
     pub async fn refresh(&self, raw: &str) -> ApiResult<Session> {
-        let row: Option<(Uuid, bool)> = sqlx::query_as(
-            "update refresh_tokens set revoked_at = now()
-             where token_hash = $1 and revoked_at is null
-             returning user_id, expires_at < now()",
+        let row: Option<(Uuid, bool, bool)> = sqlx::query_as(
+            "update refresh_tokens t
+             set revoked_at = coalesce(t.revoked_at, now()), replaced_at = coalesce(t.replaced_at, now())
+             from (select id, replaced_at from refresh_tokens where token_hash = $1 for update) old
+             where t.id = old.id
+               and (t.revoked_at is null or t.replaced_at > now() - make_interval(secs => $2))
+             returning t.user_id, t.expires_at < now(), old.replaced_at is not null",
         )
         .bind(hash_token(raw))
+        .bind(REFRESH_REUSE_GRACE_SECS as f64)
         .fetch_optional(&self.db)
         .await?;
         let invalid = || ApiError::new(401, "invalid_token");
-        let Some((user_id, expired)) = row else {
+        let Some((user_id, expired, reused)) = row else {
             // A revoked token presented again can be a stolen token being replayed.
             tracing::warn!(reason = "unknown_or_revoked", "refresh token rejected");
             return Err(invalid());
@@ -162,6 +170,9 @@ impl AuthService {
         if expired {
             tracing::warn!(user_id = %user_id, reason = "expired", "refresh token rejected");
             return Err(invalid());
+        }
+        if reused {
+            tracing::info!(user_id = %user_id, "refresh token reused within the rotation grace period");
         }
         let user = self.get_user(user_id).await?.ok_or_else(invalid)?;
         self.issue_session(user).await
