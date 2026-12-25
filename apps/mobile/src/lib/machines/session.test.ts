@@ -19,6 +19,11 @@ describe('session machine', () => {
     expect(run([{ type: 'RETRY' }, { type: 'RESTORED', user }], offline)).toEqual({ status: 'signedIn', user });
   });
 
+  it('takes a late answer on the offline screen', () => {
+    expect(run([{ type: 'UNREACHABLE' }, { type: 'RESTORED', user }])).toEqual({ status: 'signedIn', user });
+    expect(run([{ type: 'UNREACHABLE' }, { type: 'EXPIRED' }])).toEqual({ status: 'signedOut' });
+  });
+
   it('lets the user leave the offline screen to use another account', () => {
     expect(run([{ type: 'UNREACHABLE' }, { type: 'SIGNED_OUT' }])).toEqual({ status: 'signedOut' });
   });

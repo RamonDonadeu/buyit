@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('react-native', () => ({ Platform: { OS: 'web' } }));
 vi.mock('expo-secure-store', () => ({}));
@@ -82,17 +82,67 @@ describe('opening with the kept user', () => {
     expect([...saved.keys()].sort()).toEqual(['keptList', 'keptUser', 'refreshToken']);
   });
 
-  it('gives up on a refresh nobody answers', async () => {
-    const app = await openAsAna();
-    vi.useFakeTimers();
-    vi.stubGlobal('fetch', (_: string, init: RequestInit) =>
-      new Promise((_resolve, reject) => init.signal?.addEventListener('abort', () => reject(new Error('aborted')))),
-    );
-    const result = app.api.restore();
-    await vi.advanceTimersByTimeAsync(15000);
-    vi.useRealTimers();
-    expect(await result).toEqual({ kind: 'unreachable' });
-    expect(saved.get('refreshToken')).toBe('r1');
+  describe('when the refresh is slow', () => {
+    /** Answers the first refresh after `ms`; the API takes the old token for 60 s after rotating it. */
+    async function slow(ms: number) {
+      const app = await openAsAna();
+      vi.useFakeTimers();
+      const told = { expired: vi.fn(), restored: vi.fn() };
+      app.setSessionListener(told);
+      answer = (path) =>
+        path === '/auth/refresh' ? new Promise((resolve) => setTimeout(() => resolve(session(2)), ms)) : reply(200, []);
+      return { app, told };
+    }
+    afterEach(() => vi.useRealTimers());
+
+    it.each([16, 60])('fails the requests after 15 s but still takes an answer of %i s', async (seconds) => {
+      const { app, told } = await slow(seconds * 1000);
+      const first = app.api.lists().catch((e) => e.code);
+      await vi.advanceTimersByTimeAsync(15000);
+      expect(await first).toBe('network_error');
+      // The list keeps asking every few seconds meanwhile: never with a second refresh.
+      for (let t = 15; t < seconds; t += 4) {
+        app.api.lists().catch(() => {});
+        await vi.advanceTimersByTimeAsync(Math.min(4, seconds - t) * 1000);
+      }
+      expect(refreshes()).toHaveLength(1);
+      expect(told.restored).toHaveBeenCalledWith(ana);
+      expect(told.expired).not.toHaveBeenCalled();
+      expect(saved.get('refreshToken')).toBe('r2');
+      expect(await app.api.lists()).toEqual([]);
+      expect(refreshes()).toHaveLength(1);
+    });
+
+    it('drops one that never comes and recovers when the network returns', async () => {
+      const { app, told } = await slow(Infinity);
+      vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
+        calls.push({ path: new URL(url).pathname, token: null, body: {} });
+        return new Promise((_, reject) => init.signal?.addEventListener('abort', () => reject(new Error('aborted'))));
+      });
+      const poll = async (seconds: number) => {
+        for (let t = 0; t < seconds; t += 4) {
+          app.api.lists().catch(() => {});
+          await vi.advanceTimersByTimeAsync(4000);
+        }
+      };
+      await poll(84);
+      expect(refreshes()).toHaveLength(1);
+      vi.stubGlobal('fetch', async (url: string) => (url.endsWith('/auth/refresh') ? session(2) : reply(200, [])));
+      await poll(12);
+      expect(told.restored).toHaveBeenCalledWith(ana);
+      expect(told.expired).not.toHaveBeenCalled();
+      expect(saved.get('refreshToken')).toBe('r2');
+    });
+
+    it('does not take a late answer after signing out', async () => {
+      const { app, told } = await slow(30000);
+      app.api.restore();
+      await vi.advanceTimersByTimeAsync(20000);
+      await app.api.logout();
+      await vi.advanceTimersByTimeAsync(20000);
+      expect(saved.size).toBe(0);
+      expect(told.restored).not.toHaveBeenCalled();
+    });
   });
 
   it('keeps the token when the answer was cut halfway', async () => {
@@ -155,6 +205,46 @@ describe('erasing what is kept', () => {
 });
 
 describe('another tab', () => {
+  /** A refresh in flight in this tab, and the function that answers it. */
+  async function refreshInFlight() {
+    const app = await openAsAna();
+    await app.api.keptUser();
+    const told = { expired: vi.fn(), restored: vi.fn() };
+    app.setSessionListener(told);
+    const ends: ((r: Response) => void)[] = [];
+    answer = (path) => (path === '/auth/refresh' ? new Promise((r) => ends.push(r)) : new Response(null, { status: 204 }));
+    const refresh = app.api.restore();
+    await vi.waitFor(() => expect(ends).toHaveLength(1));
+    return { app, told, refresh, ends };
+  }
+
+  it('signs out for good: the refresh in flight here does not undo it', async () => {
+    const { told, refresh, ends } = await refreshInFlight();
+    await (await open()).api.logout();
+    ends[0](session(2));
+    expect(await refresh).toEqual({ kind: 'none' });
+    expect(saved.size).toBe(0);
+    expect(told.expired).toHaveBeenCalled();
+    expect(calls.filter((c) => c.path === '/auth/logout').map((c) => c.body.refreshToken)).toEqual(['r1', 'r2']);
+  });
+
+  it('signs in with another account: that session stays, and requests of the first one are not sent', async () => {
+    const { app, told, refresh, ends } = await refreshInFlight();
+    const pending = app.api.deleteItem('i1').catch((e) => e.code);
+    const other = await open();
+    await other.keepUser({ user: leo, accessToken: 'x', refreshToken: 'r9' });
+    saved.set('refreshToken', 'r9');
+    ends[0](session(2));
+    await vi.waitFor(() => expect(ends).toHaveLength(2));
+    expect(refreshes()[1].body.refreshToken).toBe('r9');
+    ends[1](session(10, leo));
+    expect(await refresh).toMatchObject({ kind: 'restored', session: { user: leo } });
+    expect(told.restored).toHaveBeenCalledWith(leo);
+    expect(await pending).toBe('account_changed');
+    expect(calls.some((c) => c.path.startsWith('/items'))).toBe(false);
+    expect(saved.get('refreshToken')).toBe('r10');
+  });
+
   it('uses the token it rotated instead of signing out', async () => {
     const app = await openAsAna();
     answer = (_path, body) => {

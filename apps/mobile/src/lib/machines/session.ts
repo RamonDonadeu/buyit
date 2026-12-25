@@ -8,7 +8,8 @@ import type { User } from '../api';
  *       │  └────KEPT──▶ resumed ──RESTORED──▶ signedIn
  *       │                  └──NO_SESSION / EXPIRED / SIGNED_OUT──▶ signedOut
  *       └──UNREACHABLE──▶ unreachable ──RETRY──▶ restoring
- *                              └──SIGNED_OUT──▶ signedOut   ("use another account")
+ *                              ├──RESTORED──▶ signedIn      (a late answer)
+ *                              └──SIGNED_OUT / EXPIRED──▶ signedOut   ("use another account")
  *
  * "resumed" is the last known user of the saved session, shown while the server has not confirmed it
  * yet. Being offline leaves it there: every request asks the server again (see authed in lib/api.ts).
@@ -40,7 +41,10 @@ export function sessionReducer(state: SessionState, event: SessionEvent): Sessio
     case 'KEPT':
       return state.status === 'restoring' ? { status: 'resumed', user: event.user } : state;
     case 'RESTORED':
-      if (state.status === 'restoring' || state.status === 'resumed') return { status: 'signedIn', user: event.user };
+      // From "unreachable" too: the answer to a refresh that was given up on can still arrive.
+      if (state.status === 'restoring' || state.status === 'resumed' || state.status === 'unreachable') {
+        return { status: 'signedIn', user: event.user };
+      }
       // Another tab signed in with another account: this session is theirs now.
       return state.status === 'signedIn' && state.user.id !== event.user.id
         ? { status: 'signedIn', user: event.user }
@@ -57,7 +61,9 @@ export function sessionReducer(state: SessionState, event: SessionEvent): Sessio
     case 'SIGNED_OUT':
       return { status: 'signedOut' };
     case 'EXPIRED':
-      return state.status === 'signedIn' || state.status === 'resumed' ? { status: 'signedOut' } : state;
+      return state.status === 'signedIn' || state.status === 'resumed' || state.status === 'unreachable'
+        ? { status: 'signedOut' }
+        : state;
   }
 }
 
