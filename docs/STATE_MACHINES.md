@@ -17,11 +17,11 @@ union of states, a pure transition function, and tests. Rules:
 
 | Machine | States | Code | Tests |
 |---|---|---|---|
-| Session | `restoring` → `signedIn` / `signedOut` / `unreachable` | `lib/machines/session.ts`, used by `lib/auth.tsx`, `ui/offline-screen.tsx` | `session.test.ts` |
+| Session | `restoring` → (`resumed` →) `signedIn` / `signedOut` / `unreachable` | `lib/machines/session.ts`, used by `lib/auth.tsx`, `ui/offline-screen.tsx` | `session.test.ts` |
 | Paged product list | `loadingFirst`, `ready`, `loadingMore`, `exhausted`, `failed(first\|more)` | `lib/machines/paged-list.ts`, used by `ui/product-feed.tsx` (Buscar, Ofertas, Categorías) | `paged-list.test.ts` |
 | Resource (one request) | `loading`, `ready`, `reloading`, `failed` | `lib/machines/resource.ts` + `lib/use-resource.ts`, used by the Categorías and recipe screens | `resource.test.ts` |
 | Recipe save | `editing` → `saving` → `saved` / `failed(offline\|gone\|rejected\|photo\|photoRejected)` → `saving` (the two photo failures leave the recipe saved) | `lib/machines/recipe-form.ts`, used by `app/receta/editar.tsx` | `recipe-form.test.ts` |
-| Lists load | `loading` → `ready` / `failed` (a later poll failure keeps `ready`) | `ListsStatus` in `lib/list-store.tsx`, used by `app/(tabs)/index.tsx` | — |
+| Lists load, and items of the active list | `loading` → (`kept` ⇄ `stale` →) `ready` / `failed` (a later poll failure keeps `ready`) | `lib/machines/list-load.ts`, used by `lib/list-store.tsx`, `app/(tabs)/index.tsx`, `ui/stale-notice.tsx` | `list-load.test.ts` |
 | Lista dialog | `none` / `deleteList` / `bulk(restore\|clear)` (one at a time) | `ListDialog` in `app/(tabs)/index.tsx` | — |
 | Sending reviewed ingredients | `idle` → `sending` → `sent` / `failed` → `sending` (same batch id while the content is the same) | `lib/machines/review.ts`, used by `ui/ingredient-review.tsx` | `review.test.ts` |
 | Weekly menu panel | `none` / `add(date, meal)` / `diners(date, meal)` / `entry` (one at a time; the week itself is a Resource) | `Panel` in `app/(tabs)/menu.tsx`, calendar in `lib/machines/week.ts` | `week.test.ts` |
@@ -34,6 +34,7 @@ union of states, a pure transition function, and tests. Rules:
 ```
 restoring ──RESTORED──▶ signedIn ──SIGNED_OUT / EXPIRED──▶ signedOut ──SIGNED_IN──▶ signedIn
     │  └──NO_SESSION──────────────────────────────────────▶ signedOut
+    ├──KEPT──▶ resumed ──RESTORED──▶ signedIn      resumed ──NO_SESSION / EXPIRED / SIGNED_OUT──▶ signedOut
     └──UNREACHABLE──▶ unreachable ──RETRY──▶ restoring
                           └──SIGNED_OUT──▶ signedOut        ("Entrar con otra cuenta")
 ```
@@ -43,6 +44,24 @@ restoring ──RESTORED──▶ signedIn ──SIGNED_OUT / EXPIRED──▶ s
 dispatches `EXPIRED` when the server rejects the refresh. If the saved token changed while the
 refresh was in flight (another tab rotated it), `restore()` retries once with the new one, and it
 only ever deletes the token that was rejected.
+
+### Opening with what the device kept (web)
+The web app does not wait for the network to show the list: `lib/kept.ts` keeps the last user and the
+last list the server sent (`keptUser`, `keptList` in localStorage), and the app opens with them while it
+asks the server. Native keeps nothing (SecureStore is for small values) and starts from the server.
+- **Session.** `resumed` has a user the server has not confirmed yet. Every request asks for the
+  confirmation first, all sharing one refresh, so being offline leaves it in `resumed` and the next
+  poll tries again. A refresh nobody answers is given up after 15 s.
+- **Privacy.** The kept user is saved with the refresh token of the same session and only read with
+  that token; the list is only read by that user. Both are erased on sign out, when the server rejects
+  the session and when another account signs in. A refresh or a list answered after signing out is not
+  saved.
+- **Data.** Only answers of the server are kept, never local changes. The copy is read before the first
+  request, so it cannot cover a newer answer. Changes made while `resumed` wait in memory and are sent
+  once the session is confirmed (they are lost if the app is closed before; `ui/stale-notice.tsx` says
+  so when the server cannot be reached).
+- **Unknown is not empty.** The items of a list that is not the kept one are `loading` or `failed`.
+  Corrupt data, another version of it or a full storage read as "nothing kept".
 
 ### Paged list
 ```
@@ -60,8 +79,10 @@ waiting and iosManual: no prompt, the UI shows manual "Añadir a pantalla de ini
 current ──UPDATE_READY──▶ available ──APPLY──▶ applying
 ```
 The service worker only caches the app shell (never `/api`), so offline the app opens and the
-session machine goes to `unreachable` as usual: offline still never logs the user out. A new
-deploy waits until the user taps *Actualizar*; then every open tab reloads on the new version.
+session machine goes to `resumed`, or `unreachable` with nothing kept: offline still never logs the
+user out. The shell always comes from the cache, with the scripts of its own build. Each load looks for
+a new deploy, which installs in the background and waits until the user taps *Actualizar* (then every
+open tab reloads on the new version) or until every tab is closed.
 Hiding the install hint is a plain per-device flag, not a state.
 
 ## API (apps/api)

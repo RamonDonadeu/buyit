@@ -35,7 +35,8 @@ Detect installed mode with `display-mode: standalone` or `navigator.standalone` 
 
 ## Service worker and offline
 
-- It caches the app shell only, never `/api`: offline the app opens and shows the offline state.
-- A new deploy waits until the user taps "Actualizar". A UI fix is not on a phone until then; say so
+- It caches the app shell only, never `/api`: offline the app opens with
+  the last list kept on the device (`src/lib/kept.ts`), or the offline state if there is none.
+- A new deploy waits until the user taps "Actualizar" or closes every tab of the app. A UI fix is not on a phone until then; say so
   when asking the user to check it.
 - New fonts or large assets must be considered in the precache list.

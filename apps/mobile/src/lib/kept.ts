@@ -8,7 +8,7 @@ const LIST_KEY = 'keptList';
 // The key list-store.tsx saves the chosen list under.
 export const ACTIVE_KEY = 'activeList';
 
-// Native storage is SecureStore, meant for values of about 2 KB, and a list can take 200 KB: there
+// Native storage is SecureStore, meant for values of about 2 KB, and a list can take hundreds of KB: there
 // the app starts from the server as always.
 const enabled = Platform.OS === 'web';
 

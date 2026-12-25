@@ -6,11 +6,13 @@ import { ActivityIndicator, Animated, Platform, Pressable, ScrollView, SectionLi
 import type { ListItem } from '@/lib/api';
 import { keepKeyboard, useKeyboardOpen } from '@/lib/keyboard';
 import { useListStore } from '@/lib/list-store';
+import { isKnown } from '@/lib/machines/list-load';
 import { useSettings } from '@/lib/settings';
 import { ConfirmDialog } from '@/ui/confirm-dialog';
 import { EmptyState } from '@/ui/empty-state';
 import { RetryButton } from '@/ui/retry-button';
 import { QtyStepper, tap } from '@/ui/qty-stepper';
+import { StaleNotice } from '@/ui/stale-notice';
 import { Txt } from '@/ui/text';
 import { TextField } from '@/ui/text-field';
 import { colors, euro, fonts, radius, shadow } from '@/ui/theme';
@@ -26,7 +28,7 @@ type ListDialog =
 export default function ListaScreen() {
   const router = useRouter();
   const store = useListStore();
-  const { items, lists, activeId, status } = store;
+  const { items, lists, activeId, status, itemsStatus } = store;
   const [quick, setQuick] = useState('');
   const [newName, setNewName] = useState<string | null>(null);
   // At most one confirmation is open at a time.
@@ -193,6 +195,7 @@ export default function ListaScreen() {
             <Ionicons name="search" size={20} color={colors.primary} />
           </Pressable>
         </View>
+        {isKnown(itemsStatus) && (status === 'stale' || itemsStatus === 'stale') && <StaleNotice onRetry={store.retryLoad} />}
       </View>
 
       <SectionList
@@ -228,12 +231,20 @@ export default function ListaScreen() {
         )}
         renderItem={({ item }) => <Row item={item} onToggle={store.toggle} onQty={store.setQty} />}
         ListEmptyComponent={
-          <EmptyState icon="cart-outline" title="Tu lista está vacía" text="Busca productos de tu supermercado o añade cualquier cosa arriba.">
-            <Pressable onPress={() => router.navigate('/buscar' as Href)} style={styles.cta}>
-              <Ionicons name="search" size={18} color={colors.white} />
-              <Txt style={styles.ctaText}>Buscar productos</Txt>
-            </Pressable>
-          </EmptyState>
+          itemsStatus === 'loading' ? (
+            <ActivityIndicator color={colors.primary} style={{ marginTop: 48 }} />
+          ) : itemsStatus === 'failed' ? (
+            <EmptyState icon="cloud-offline-outline" title="No se pudo cargar esta lista" text="Revisa tu conexión e inténtalo de nuevo.">
+              <RetryButton onPress={store.retryLoad} />
+            </EmptyState>
+          ) : (
+            <EmptyState icon="cart-outline" title="Tu lista está vacía" text="Busca productos de tu supermercado o añade cualquier cosa arriba.">
+              <Pressable onPress={() => router.navigate('/buscar' as Href)} style={styles.cta}>
+                <Ionicons name="search" size={18} color={colors.white} />
+                <Txt style={styles.ctaText}>Buscar productos</Txt>
+              </Pressable>
+            </EmptyState>
+          )
         }
       />
 
