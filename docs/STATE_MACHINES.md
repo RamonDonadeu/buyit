@@ -53,9 +53,11 @@ last list the server sent (`keptUser`, `keptList` in localStorage), and the app 
 asks the server. Native keeps nothing (SecureStore is for small values) and starts from the server.
 - **Session.** `resumed` has a user the server has not confirmed yet. Every request asks for the
   confirmation first, all sharing one refresh, so being offline leaves it in `resumed` and the next
-  poll tries again. Requests wait 15 s for the refresh and then fail, but the refresh goes on and a
-  late answer still counts: the old token stops working 60 s after it was rotated. No other refresh
-  starts meanwhile. After 90 s the connection is taken for dead.
+  poll tries again. Reads wait 15 s for the refresh and then fail, but the refresh goes on and a
+  late answer still counts, whatever the screen says by then. Changes wait for it to end, so they are
+  never undone for being slow: the old token stops working 60 s after it was rotated. No other refresh
+  starts meanwhile. If another tab saves a newer token meanwhile, that one is
+  used (3 tokens at most). After 90 s the connection is taken for dead.
 - **Privacy.** The kept user is saved with the refresh token of the same session and only read with
   that token; the list is only read by that user. Both are erased on sign out, when the server rejects
   the session and when another account signs in. A refresh or a list answered after signing out, here

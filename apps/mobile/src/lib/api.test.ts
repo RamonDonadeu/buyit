@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createEditQueue } from './machines/edit-queue';
 
 vi.mock('react-native', () => ({ Platform: { OS: 'web' } }));
 vi.mock('expo-secure-store', () => ({}));
@@ -111,6 +112,74 @@ describe('opening with the kept user', () => {
       expect(saved.get('refreshToken')).toBe('r2');
       expect(await app.api.lists()).toEqual([]);
       expect(refreshes()).toHaveLength(1);
+    });
+
+    it.each([16, 60])('never fails a change made meanwhile: sent once and in order after %i s', async (seconds) => {
+      const { app, told } = await slow(seconds * 1000);
+      const events = { failed: vi.fn(), drained: vi.fn(), held: vi.fn() };
+      const queue = createEditQueue(events);
+      queue.confirm();
+      queue.add(() => app.api.updateItem('i1', { checked: true }));
+      queue.add(() => app.api.updateItem('i2', { quantity: 3 }));
+      queue.add(() => app.api.deleteItem('i3'));
+      for (let t = 0; t < seconds; t += 4) {
+        app.api.lists().catch(() => {});
+        await vi.advanceTimersByTimeAsync(4000);
+      }
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(calls.filter((c) => c.path.startsWith('/items')).map((c) => c.path)).toEqual(['/items/i1', '/items/i2', '/items/i3']);
+      expect(refreshes()).toHaveLength(1);
+      expect(events.failed).not.toHaveBeenCalled();
+      expect(events.drained).toHaveBeenCalled();
+      expect(told.restored).toHaveBeenCalledWith(ana);
+    });
+
+    it('waits the same when the access token runs out with the app open', async () => {
+      const { app } = await slow(20000);
+      const first = app.api.lists().catch(() => {});
+      await vi.advanceTimersByTimeAsync(20000);
+      await first;
+      const old = answer;
+      let expired = true;
+      answer = (path, body) => (expired && path !== '/auth/refresh' ? reply(401, { error: 'unauthorized' }) : old(path, body));
+      calls = [];
+      const tick = app.api.updateItem('i1', { checked: true });
+      await vi.advanceTimersByTimeAsync(16000);
+      expired = false;
+      await vi.advanceTimersByTimeAsync(4000);
+      await tick;
+      // The first one was turned away (401), so the server applied it once.
+      expect(calls.map((c) => c.path)).toEqual(['/items/i1', '/auth/refresh', '/items/i1']);
+    });
+
+    it('uses the newer token another tab saved instead of waiting or giving up', async () => {
+      const { app, told } = await slow(Infinity);
+      vi.stubGlobal('fetch', (_url: string, init: RequestInit) => {
+        const { refreshToken } = JSON.parse(init.body as string);
+        calls.push({ path: '/auth/refresh', token: null, body: { refreshToken } });
+        if (refreshToken === 'r7') return Promise.resolve(session(8));
+        return new Promise((_, reject) => init.signal?.addEventListener('abort', () => reject(new Error('aborted'))));
+      });
+      const result = app.api.restore();
+      await vi.advanceTimersByTimeAsync(3000);
+      saved.set('refreshToken', 'r7');
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(await result).toMatchObject({ kind: 'restored' });
+      expect(refreshes().map((c) => c.body.refreshToken)).toEqual(['r1', 'r7']);
+      expect(told.expired).not.toHaveBeenCalled();
+      expect(saved.get('refreshToken')).toBe('r8');
+    });
+
+    it('does not follow another tab for ever', async () => {
+      const { app } = await slow(0);
+      let n = 1;
+      vi.stubGlobal('fetch', async () => {
+        n++;
+        saved.set('refreshToken', `other${n}`);
+        throw new TypeError('Failed to fetch');
+      });
+      expect(await app.api.restore()).toEqual({ kind: 'unreachable' });
+      expect(n - 1).toBe(3);
     });
 
     it('drops one that never comes and recovers when the network returns', async () => {

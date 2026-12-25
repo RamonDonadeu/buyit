@@ -187,7 +187,7 @@ export function ListStoreProvider({ children }: { children: ReactNode }) {
   // Back online: the items are asked for every few seconds and confirm the session, but the lists
   // would wait for their own, slower turn.
   useEffect(() => {
-    if (session === 'signedIn' && status === 'stale') loadListsOrFail();
+    if (session === 'signedIn' && (status === 'stale' || status === 'failed')) loadListsOrFail();
   }, [session, status, loadListsOrFail]);
 
   // Show what the device kept, then ask the server: in this order, so the copy never covers its answer.
