@@ -127,6 +127,9 @@ export class ApiError extends Error {
 }
 
 const REFRESH_KEY = 'refreshToken';
+// Every request waits for the refresh in flight, so one that hangs must end. Shorter than the 60 s
+// the API still accepts a rotated token, in case only the answer was lost.
+const REFRESH_LIMIT_MS = 20_000;
 let accessToken: string | null = null;
 
 let onSessionExpired: (() => void) | null = null;
@@ -147,9 +150,9 @@ let refreshing: Promise<RestoreResult> | null = null;
  * Authenticated request: on 401 it refreshes the session once and retries.
  * Only a refresh the server rejects ends the session; a network failure just fails this request.
  */
-async function authed<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function authed<T>(path: string, init: RequestInit = {}, slot?: string): Promise<T> {
   try {
-    return await request<T>(path, init, true);
+    return await request<T>(path, init, true, slot);
   } catch (e) {
     if (!(e instanceof ApiError && e.status === 401)) throw e;
     refreshing ??= api.restore().finally(() => {
@@ -161,7 +164,7 @@ async function authed<T>(path: string, init: RequestInit = {}): Promise<T> {
       onSessionExpired?.();
       throw e;
     }
-    return request<T>(path, init, true);
+    return request<T>(path, init, true, slot);
   }
 }
 
@@ -171,10 +174,19 @@ const json = (body: unknown) => JSON.stringify(body);
 // back stale. Not on native: React Native's fetch polyfill rewrites the URL for "no-store".
 const NO_HTTP_CACHE: RequestInit = Platform.OS === 'web' ? { cache: 'no-store' } : {};
 
-async function request<T>(path: string, init: RequestInit = {}, auth = false): Promise<T> {
+/**
+ * Last full answer of each polled endpoint. When the server says it has not changed (304) the same
+ * object comes back, so nothing is downloaded and React sees equal state and skips the render.
+ */
+const lastAnswers = new Map<string, { path: string; etag: string; body: unknown }>();
+
+async function request<T>(path: string, init: RequestInit = {}, auth = false, slot?: string): Promise<T> {
+  const answer = slot === undefined ? undefined : lastAnswers.get(slot);
+  const known = answer?.path === path ? answer : undefined;
   // Only declare JSON when there is a body: an empty JSON body is rejected by the server.
   const headers: Record<string, string> = {
     ...(init.body ? { 'content-type': 'application/json' } : {}),
+    ...(known ? { 'if-none-match': known.etag } : {}),
     ...(init.headers as Record<string, string> | undefined),
   };
   if (auth && accessToken) headers.authorization = `Bearer ${accessToken}`;
@@ -185,8 +197,15 @@ async function request<T>(path: string, init: RequestInit = {}, auth = false): P
     throw new ApiError('network_error', 0);
   }
   if (res.status === 204) return undefined as T;
-  const body = await res.json().catch(() => ({}));
+  if (res.status === 304 && known) return known.body as T;
+  const body = await res.json().catch(() => {
+    // Cut off halfway (dropped connection, cancelled poll): not an empty answer.
+    if (res.ok) throw new ApiError('network_error', 0);
+    return {};
+  });
   if (!res.ok) throw new ApiError(body.error ?? 'unknown_error', res.status);
+  const etag = res.headers.get('etag');
+  if (slot !== undefined && etag) lastAnswers.set(slot, { path, etag, body });
   return body as T;
 }
 
@@ -210,10 +229,13 @@ export const api = {
   async restore(retried = false): Promise<RestoreResult> {
     const refreshToken = await storage.get(REFRESH_KEY);
     if (!refreshToken) return { kind: 'none' };
+    const limit = new AbortController();
+    const timer = setTimeout(() => limit.abort(), REFRESH_LIMIT_MS);
     try {
       const session = await request<Session>('/auth/refresh', {
         method: 'POST',
         body: JSON.stringify({ refreshToken }),
+        signal: limit.signal,
       }).then(persist);
       return { kind: 'restored', session };
     } catch (e) {
@@ -228,6 +250,8 @@ export const api = {
       }
       // Network failure, 5xx, rate limit…: we just couldn't ask. Keep the token.
       return { kind: 'unreachable' };
+    } finally {
+      clearTimeout(timer);
     }
   },
 
@@ -285,10 +309,10 @@ export const api = {
   setMenuDiners: (householdId: string, b: { date: string; meal: Meal; diners: number | null }) =>
     authed<void>(`/households/${householdId}/menu/diners`, { method: 'PUT', body: json(b) }),
 
-  lists: () => authed<ListSummary[]>('/lists'),
+  lists: (signal?: AbortSignal) => authed<ListSummary[]>('/lists', { signal }, 'lists'),
   createList: (householdId: string, name: string) =>
     authed<{ id: string }>('/lists', { method: 'POST', body: json({ householdId, name }) }),
-  list: (id: string) => authed<ListDetail>(`/lists/${id}`),
+  list: (id: string, signal?: AbortSignal) => authed<ListDetail>(`/lists/${id}`, { signal }, 'list'),
   deleteList: (id: string) => authed<void>(`/lists/${id}`, { method: 'DELETE' }),
   addItem: (listId: string, b: { productId?: string; name?: string; quantity?: number }) =>
     authed<{ id: string }>(`/lists/${listId}/items`, { method: 'POST', body: json(b) }),
@@ -321,6 +345,7 @@ export const api = {
   async logout(): Promise<void> {
     const refreshToken = await storage.get(REFRESH_KEY);
     accessToken = null;
+    lastAnswers.clear();
     await storage.remove(REFRESH_KEY);
     if (refreshToken) {
       await request('/auth/logout', { method: 'POST', body: JSON.stringify({ refreshToken }) }).catch(() => {});
