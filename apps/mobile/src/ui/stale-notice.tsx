@@ -1,23 +1,29 @@
 import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, View } from 'react-native';
-import { useAuth } from '@/lib/auth';
+import { useListStore } from '@/lib/list-store';
+import { isKnown } from '@/lib/machines/list-load';
 import { RetryButton } from './retry-button';
 import { Txt } from './text';
 import { colors, fonts, radius } from './theme';
 
-/** The list on screen is the one kept on the device: the server could not be asked for it. */
-export function StaleNotice({ onRetry }: { onRetry: () => void }) {
-  // Without a confirmed session the changes wait in memory; see `confirmed` in lib/list-store.tsx.
-  const waiting = useAuth().status === 'resumed';
+/**
+ * Over the list: changes that are only in this phone's memory, or a list the server could not be
+ * asked for. Reintentar is offered once asking has failed; the screen has its own for a list with
+ * nothing loaded.
+ */
+export function StaleNotice() {
+  const { held, status, itemsStatus, retryLoad } = useListStore();
+  const failed = isKnown(itemsStatus) && (status === 'stale' || itemsStatus === 'stale');
+  if (held === 0 && !failed) return null;
   return (
     <View style={styles.wrap} accessibilityRole="alert">
-      <Ionicons name="cloud-offline-outline" size={20} color={colors.primary} />
+      <Ionicons name={failed ? 'cloud-offline-outline' : 'cloud-upload-outline'} size={20} color={colors.primary} />
       <Txt style={styles.text}>
-        {waiting
-          ? 'Sin conexión: esta es tu última lista. Si no cierras la app, tus cambios se enviarán al volver.'
+        {held > 0
+          ? 'Tienes cambios sin enviar. No cierres la app: se enviarán en cuanto haya conexión.'
           : 'No se pudo actualizar: esta es tu última lista guardada.'}
       </Txt>
-      <RetryButton onPress={onRetry} />
+      {failed && <RetryButton onPress={retryLoad} />}
     </View>
   );
 }

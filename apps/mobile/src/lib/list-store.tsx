@@ -3,6 +3,7 @@ import { useToast } from '@/ui/toast';
 import { api, ApiError, type ListItem, type ListSummary, type ProductHit } from './api';
 import { useAuth } from './auth';
 import { ACTIVE_KEY, keepList, readKeptList } from './kept';
+import { createEditQueue } from './machines/edit-queue';
 import { snapshot } from './machines/kept';
 import { isKnown, listLoadReducer, type ListLoad } from './machines/list-load';
 import { storage } from './storage';
@@ -17,6 +18,13 @@ interface ListStore {
   itemsStatus: ListLoad;
   /** True once the lists are known, from the server or kept on the device. */
   ready: boolean;
+  /** Changes made before the server confirmed the session that it does not have yet. */
+  held: number;
+  /**
+   * False, telling the user to wait, while the items on screen are not confirmed by the server.
+   * Actions that name no items ("Vaciar carrito") would then affect some the user has not seen.
+   */
+  canActOnAll: () => boolean;
   /** Load the lists and the items again after a failure. */
   retryLoad: () => void;
   lists: ListSummary[];
@@ -59,22 +67,32 @@ export function ListStoreProvider({ children }: { children: ReactNode }) {
   const activeRef = useRef<string | null>(null);
   const itemsRef = useRef<ListItem[]>([]);
   itemsRef.current = items;
+  const itemsStatusRef = useRef(itemsStatus);
+  itemsStatusRef.current = itemsStatus;
   // What the server last said, without local changes: the only thing kept on the device.
   const server = useRef<{ lists: ListSummary[]; detail: { id: string; items: ListItem[] } | null }>({ lists: [], detail: null });
   const keep = useCallback(() => keepList(userId, snapshot(server.current.lists, server.current.detail)), [userId]);
 
-  // Changes made before the server confirms the session wait here, and are sent when it does. If it
-  // turns out to be over, or another account's, this provider unmounts and they are never sent.
-  const [confirmed] = useState(() => {
-    let open = () => {};
-    const promise = new Promise<void>((resolve) => (open = resolve));
-    return { promise, open };
-  });
+  // The server has changes that `server` lacks, until the items are loaded again.
+  const outdated = useRef(false);
+  // Lists left with changes on their way, as they were on screen, until every change is sent.
+  const left = useRef(new Map<string, { items: ListItem[]; known: boolean }>());
+
+  // Changes made before the server confirms the session wait in the queue. If it turns out to be
+  // over, or another account's, this provider unmounts and they are never sent.
+  const [held, setHeld] = useState(0);
+  const onDrained = useRef(() => {});
+  const [queue] = useState(() =>
+    createEditQueue({
+      failed: () => toast('No se pudo guardar el cambio', 'alert-circle'),
+      drained: () => onDrained.current(),
+      held: setHeld,
+    }),
+  );
   useEffect(() => {
-    if (session === 'signedIn') confirmed.open();
-  }, [session, confirmed]);
-  const queue = useRef<Promise<void>>(confirmed.promise);
-  const pending = useRef(0);
+    if (session === 'signedIn') queue.confirm();
+  }, [session, queue]);
+  useEffect(() => () => queue.close(), [queue]);
   const seq = useRef(0);
   const realIds = useRef(new Map<string, string>());
   const rid = (id: string) => realIds.current.get(id) ?? id;
@@ -90,28 +108,41 @@ export function ListStoreProvider({ children }: { children: ReactNode }) {
       throw e;
     });
     // Drop stale responses: a local change happened meanwhile, or the user switched lists.
-    if (pending.current > 0 || seq.current !== startSeq || activeRef.current !== listId) return;
+    if (queue.pending() > 0 || seq.current !== startSeq || activeRef.current !== listId) return;
     setItems(detail.items);
     dispatchItems({ type: 'LOADED' });
     server.current.detail = detail;
+    outdated.current = false;
     keep();
-  }, [keep]);
+  }, [keep, queue]);
+
+  onDrained.current = () => {
+    left.current.clear();
+    outdated.current = true;
+    loadItems().catch(() => {});
+  };
 
   const activate = useCallback(
     (id: string) => {
       // Already on screen, maybe with changes on their way: just refresh it.
       if (id === activeRef.current) return void loadItems().catch(() => {});
+      if (activeRef.current && queue.pending() > 0) {
+        left.current.set(activeRef.current, { items: itemsRef.current, known: isKnown(itemsStatusRef.current) });
+      }
       activeRef.current = id;
       setActiveId(id);
-      // Going back to the last list the server sent, which may be all there is offline.
-      const last = pending.current === 0 && server.current.detail?.id === id ? server.current.detail.items : null;
-      setItems(last ?? []);
+      // Going back to a list with changes on their way, or to the last one the server sent, which
+      // may be all there is offline.
+      const detail = server.current.detail;
+      const last =
+        left.current.get(id) ?? (!outdated.current && detail?.id === id ? { items: detail.items, known: true } : null);
+      setItems(last?.items ?? []);
       dispatchItems({ type: 'RESET' });
-      if (last) dispatchItems({ type: 'KEPT' });
+      if (last?.known) dispatchItems({ type: 'KEPT' });
       storage.set(ACTIVE_KEY, id).catch(() => {});
       loadItems().catch(() => {});
     },
-    [loadItems],
+    [loadItems, queue],
   );
 
   const showLists = useCallback(
@@ -189,18 +220,16 @@ export function ListStoreProvider({ children }: { children: ReactNode }) {
   const enqueue = useCallback(
     (op: () => Promise<unknown>) => {
       seq.current++;
-      pending.current++;
-      queue.current = queue.current
-        .then(op)
-        .then(() => undefined)
-        .catch(() => toast('No se pudo guardar el cambio', 'alert-circle'))
-        .finally(() => {
-          pending.current--;
-          if (pending.current === 0) loadItems().catch(() => {});
-        });
+      queue.add(op);
     },
-    [loadItems, toast],
+    [queue],
   );
+
+  const canActOnAll = useCallback(() => {
+    if (itemsStatusRef.current === 'ready') return true;
+    toast('Espera a que se actualice la lista', 'time-outline');
+    return false;
+  }, [toast]);
 
   const setQty = useCallback(
     (itemId: string, qty: number) => {
@@ -266,20 +295,20 @@ export function ListStoreProvider({ children }: { children: ReactNode }) {
 
   const clearChecked = useCallback(() => {
     const listId = activeRef.current;
-    if (!listId) return;
+    if (!listId || !canActOnAll()) return;
     setItems((prev) => prev.filter((i) => !i.checked));
     enqueue(() => api.clearChecked(listId));
-  }, [enqueue]);
+  }, [enqueue, canActOnAll]);
 
   const uncheckAll = useCallback(() => {
     const listId = activeRef.current;
-    if (!listId) return;
+    if (!listId || !canActOnAll()) return;
     const n = itemsRef.current.filter((i) => i.checked).length;
     if (n === 0) return;
     setItems((prev) => prev.map((i) => (i.checked ? { ...i, checked: false } : i)));
     enqueue(() => api.uncheckAll(listId));
     toast(n === 1 ? '1 producto vuelve a la lista' : `${n} productos vuelven a la lista`, 'refresh');
-  }, [enqueue, toast]);
+  }, [enqueue, toast, canActOnAll]);
 
   const createList = useCallback(
     async (name: string) => {
@@ -295,6 +324,7 @@ export function ListStoreProvider({ children }: { children: ReactNode }) {
 
   const deleteList = useCallback(
     async (id: string) => {
+      if (!canActOnAll()) return;
       const name = lists.find((l) => l.id === id)?.name ?? 'La lista';
       await api.deleteList(id);
       // If it was the active one, loadLists picks another (or creates "Mi compra" if none is left).
@@ -302,7 +332,7 @@ export function ListStoreProvider({ children }: { children: ReactNode }) {
       await loadLists();
       toast(`${name} eliminada`, 'trash');
     },
-    [lists, loadLists, toast],
+    [lists, loadLists, toast, canActOnAll],
   );
 
   const byProduct = useMemo(() => {
@@ -315,6 +345,8 @@ export function ListStoreProvider({ children }: { children: ReactNode }) {
     status,
     itemsStatus,
     ready: isKnown(status),
+    held,
+    canActOnAll,
     retryLoad,
     lists,
     activeId,

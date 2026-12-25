@@ -22,6 +22,7 @@ union of states, a pure transition function, and tests. Rules:
 | Resource (one request) | `loading`, `ready`, `reloading`, `failed` | `lib/machines/resource.ts` + `lib/use-resource.ts`, used by the Categorías and recipe screens | `resource.test.ts` |
 | Recipe save | `editing` → `saving` → `saved` / `failed(offline\|gone\|rejected\|photo\|photoRejected)` → `saving` (the two photo failures leave the recipe saved) | `lib/machines/recipe-form.ts`, used by `app/receta/editar.tsx` | `recipe-form.test.ts` |
 | Lists load, and items of the active list | `loading` → (`kept` ⇄ `stale` →) `ready` / `failed` (a later poll failure keeps `ready`) | `lib/machines/list-load.ts`, used by `lib/list-store.tsx`, `app/(tabs)/index.tsx`, `ui/stale-notice.tsx` | `list-load.test.ts` |
+| Changes to the lists | `waiting` → `open` → `closed` (signed out or another account) | `lib/machines/edit-queue.ts`, used by `lib/list-store.tsx` | `edit-queue.test.ts` |
 | Lista dialog | `none` / `deleteList` / `bulk(restore\|clear)` (one at a time) | `ListDialog` in `app/(tabs)/index.tsx` | — |
 | Sending reviewed ingredients | `idle` → `sending` → `sent` / `failed` → `sending` (same batch id while the content is the same) | `lib/machines/review.ts`, used by `ui/ingredient-review.tsx` | `review.test.ts` |
 | Weekly menu panel | `none` / `add(date, meal)` / `diners(date, meal)` / `entry` (one at a time; the week itself is a Resource) | `Panel` in `app/(tabs)/menu.tsx`, calendar in `lib/machines/week.ts` | `week.test.ts` |
@@ -36,7 +37,8 @@ restoring ──RESTORED──▶ signedIn ──SIGNED_OUT / EXPIRED──▶ s
     │  └──NO_SESSION──────────────────────────────────────▶ signedOut
     ├──KEPT──▶ resumed ──RESTORED──▶ signedIn      resumed ──NO_SESSION / EXPIRED / SIGNED_OUT──▶ signedOut
     └──UNREACHABLE──▶ unreachable ──RETRY──▶ restoring
-                          └──SIGNED_OUT──▶ signedOut        ("Entrar con otra cuenta")
+                          ├──SIGNED_OUT──▶ signedOut        ("Entrar con otra cuenta")
+                          └──RESTORED / EXPIRED──▶ signedIn / signedOut   (a late answer)
 ```
 `api.restore()` returns `{kind: 'restored' | 'none' | 'unreachable'}`. Only a 4xx from
 `/auth/refresh` (other than 408/429) means "none" and deletes the saved token; network errors, 5xx,
@@ -51,15 +53,19 @@ last list the server sent (`keptUser`, `keptList` in localStorage), and the app 
 asks the server. Native keeps nothing (SecureStore is for small values) and starts from the server.
 - **Session.** `resumed` has a user the server has not confirmed yet. Every request asks for the
   confirmation first, all sharing one refresh, so being offline leaves it in `resumed` and the next
-  poll tries again. A refresh nobody answers is given up after 15 s.
+  poll tries again. Requests wait 15 s for the refresh and then fail, but the refresh goes on and a
+  late answer still counts: the old token stops working 60 s after it was rotated. No other refresh
+  starts meanwhile. After 90 s the connection is taken for dead.
 - **Privacy.** The kept user is saved with the refresh token of the same session and only read with
   that token; the list is only read by that user. Both are erased on sign out, when the server rejects
-  the session and when another account signs in. A refresh or a list answered after signing out is not
-  saved.
+  the session and when another account signs in. A refresh or a list answered after signing out, here
+  or in another tab, is not saved.
 - **Data.** Only answers of the server are kept, never local changes. The copy is read before the first
-  request, so it cannot cover a newer answer. Changes made while `resumed` wait in memory and are sent
-  once the session is confirmed (they are lost if the app is closed before; `ui/stale-notice.tsx` says
-  so when the server cannot be reached).
+  request, so it cannot cover a newer answer. Changes made while `resumed` wait in memory
+  (`lib/machines/edit-queue.ts`) and are sent once, in order, when the session is confirmed. They are
+  lost if the app is closed before: `ui/stale-notice.tsx` says so from the first one. Actions that
+  name no items (*Vaciar carrito*, *Devolver todo*, deleting a list) need the items `ready`, since
+  they would affect some the user has not seen.
 - **Unknown is not empty.** The items of a list that is not the kept one are `loading` or `failed`.
   Corrupt data, another version of it or a full storage read as "nothing kept".
 
@@ -103,6 +109,6 @@ Hiding the install hint is a plain per-device flag, not a state.
 
 Two-state UI flags that can't contradict anything else stay as plain `useState`: the confirm
 dialog's `busy` / "no volver a mostrar", the login form's `busy` / `error`, the toast, the swipe
-gesture and the quantity stepper animation. The optimistic sync queue in `lib/list-store.tsx`
-(`pending` / `seq` / `realIds`) is an ordering mechanism rather than user-visible phases; it is
+gesture and the quantity stepper animation. The optimistic sync in `lib/list-store.tsx`
+(`seq` / `realIds` / `left`) is an ordering mechanism rather than user-visible phases; it is
 documented in place.
