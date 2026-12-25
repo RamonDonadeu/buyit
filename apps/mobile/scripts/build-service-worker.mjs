@@ -99,7 +99,8 @@ async function staticFile(request, url) {
 // every load, and it takes over when the user taps "Actualizar" or once every tab is closed.
 // Any route serves the shell: routing happens in the app.
 async function navigate(request) {
-  return (await caches.match(SHELL, { cacheName: CACHE })) || fetch(request);
+  const shell = await caches.match(SHELL, { cacheName: CACHE }).catch(() => undefined);
+  return shell || fetch(request);
 }
 `;
 
