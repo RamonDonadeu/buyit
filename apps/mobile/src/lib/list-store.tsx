@@ -69,7 +69,7 @@ export function ListStoreProvider({ children }: { children: ReactNode }) {
   const loadItems = useCallback(async (signal: AbortSignal) => {
     const listId = activeRef.current;
     // A read sent next to a change may miss it; the queue refreshes when it empties.
-    if (!listId || pending.current > 0) return;
+    if (!listId || pending.current > 0) return false;
     const startSeq = seq.current;
     const detail = await api.list(listId, signal);
     // Drop stale responses: a local change happened meanwhile, or the user switched lists.

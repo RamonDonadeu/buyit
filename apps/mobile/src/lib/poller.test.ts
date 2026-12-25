@@ -61,6 +61,20 @@ describe('poller', () => {
     expect(calls).toHaveLength(4);
   });
 
+  it('keeps the long limit until something was really asked for', async () => {
+    const signals: AbortSignal[] = [];
+    const poller = createPoller((signal) => {
+      signals.push(signal);
+      return signals.length === 1 ? Promise.resolve(false) : new Promise(() => {});
+    }, 4000);
+    poller.start(false);
+    await wait(4000);
+    await wait(29_000);
+    expect(signals[1].aborted).toBe(false);
+    await wait(1000);
+    expect(signals[1].aborted).toBe(true);
+  });
+
   it('goes on after failures and reports each', async () => {
     const { calls, onFail, poller } = setup();
     poller.start(false);

@@ -16,8 +16,11 @@ export interface Poller {
   setHidden: (hidden: boolean) => void;
 }
 
-/** Drives machines/polling.ts. `load` must not apply its result once its signal is aborted. */
-export function createPoller(load: (signal: AbortSignal) => Promise<void>, everyMs: number, onFail = () => {}): Poller {
+/**
+ * Drives machines/polling.ts. `load` must not apply its result once its signal is aborted, and returns
+ * false when it had nothing to ask for: that says nothing about the link.
+ */
+export function createPoller(load: (signal: AbortSignal) => Promise<void | false>, everyMs: number, onFail = () => {}): Poller {
   let state = initialPoll;
   let current: AbortController | null = null;
   let ticker: ReturnType<typeof setInterval> | undefined;
@@ -39,15 +42,15 @@ export function createPoller(load: (signal: AbortSignal) => Promise<void>, every
         reject(new Error('poll timed out'));
       }, answered ? LIMIT_MS : PATIENT_LIMIT_MS);
     });
-    const end = (ok: boolean) => {
+    const end = (ok: boolean, asked = true) => {
       clearTimeout(limit);
       if (current !== mine) return;
-      answered = ok;
+      if (asked) answered = ok;
       if (!ok) onFail();
       send({ type: 'DONE', run });
     };
     Promise.race([load(mine.signal), expired]).then(
-      () => end(true),
+      (result) => end(true, result !== false),
       () => end(false),
     );
   };
