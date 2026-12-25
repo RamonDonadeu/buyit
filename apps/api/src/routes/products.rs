@@ -186,6 +186,7 @@ struct ProductHit {
 }
 
 const NAME: &str = "f_unaccent(lower(p.name))";
+const STARTS_WITH_DIGIT: &str = "(p.name ~ '^[^[:alpha:]]')";
 /// Trigram similarity from which a long word that is nowhere in the catalog is taken for a name's.
 const SIMILAR_ENOUGH: f32 = 0.5;
 const MIN_SIMILARITY_LENGTH: usize = 7;
@@ -245,17 +246,54 @@ fn push_match(qb: &mut QueryBuilder<Postgres>, Word { term, known }: &Word) {
     qb.push(")");
 }
 
-/// Accent- and case-insensitive search: every word must start a word of the name, allowing Spanish
-/// plurals, the synonyms in `search/synonyms.txt` and, for words found nowhere, a typo.
-/// With search text, results are ordered by relevance (see `push_relevance`); without it,
-/// alphabetically (names starting with a number last). The user's matching favorites come first.
-/// Offers are ordered by store, then relevance, then biggest discount.
-/// Fetches limit+1 rows to tell the client whether there is another page.
-pub async fn search(State(s): State<AppState>, user: MaybeUser, RawQuery(raw): RawQuery) -> ApiResult<Response> {
-    let uid = user.require()?;
-    let p = parse_search(&query_map(raw.as_deref()))?;
-    let words = look_up(&s.db, &p.q).await?;
+fn push_filters(qb: &mut QueryBuilder<Postgres>, p: &SearchQuery) {
+    if !p.stores.is_empty() {
+        qb.push(" and p.store_id = any(").push_bind(p.stores.clone()).push(")");
+    }
+    if let Some(c) = p.cat1.as_ref().filter(|c| !c.is_empty()) {
+        qb.push(" and p.cat1 = ").push_bind(c.clone());
+    }
+    if let Some(c) = p.cat2.as_ref().filter(|c| !c.is_empty()) {
+        qb.push(" and p.cat2 = ").push_bind(c.clone());
+    }
+    qb.push(diet_sql(p.diet));
+}
 
+/// The catalogue A→Z, favorites first. Favorites and the rest are read apart, each in the order of
+/// `products_browse_idx`, so a page reads a few dozen products instead of sorting the catalogue.
+fn browse_query(p: &SearchQuery, uid: Uuid) -> QueryBuilder<'static, Postgres> {
+    let mut qb = QueryBuilder::<Postgres>::new("with page as (select * from (");
+    for is_fav in [true, false] {
+        let (union, exists) = if is_fav { ("", "exists") } else { (" union all ", "not exists") };
+        qb.push(format!(
+            "{union}(select p.id, {is_fav} as is_fav, {STARTS_WITH_DIGIT} as starts_with_digit, {NAME} collate \"C\" as sort_name
+              from products p
+              where p.available and {exists} (select 1 from favorites f where f.product_id = p.id and f.user_id = "
+        ))
+        .push_bind(uid)
+        .push(")");
+        push_filters(&mut qb, p);
+        qb.push(" order by starts_with_digit, sort_name, id limit ").push_bind(p.offset + p.limit + 1).push(")");
+    }
+    qb.push(") m order by is_fav desc, starts_with_digit, sort_name, id limit ")
+        .push_bind(p.limit + 1)
+        .push(" offset ")
+        .push_bind(p.offset)
+        .push(
+            ")
+             select p.id, p.store_id, s.name as store_name, p.name, p.packaging, p.thumbnail, p.price::text as price,
+                    (case when p.regular_price > p.price then p.regular_price end)::text as regular_price,
+                    p.reference_price::text as reference_price, p.reference_format,
+                    coalesce(p.category_path[2], p.category_path[1], 'Otros') as category, page.is_fav as is_favorite
+             from page
+             join products p on p.id = page.id
+             join stores s on s.id = p.store_id
+             order by page.is_fav desc, page.starts_with_digit, page.sort_name, page.id",
+        );
+    qb
+}
+
+fn search_query(p: &SearchQuery, words: &[Word], uid: Uuid) -> QueryBuilder<'static, Postgres> {
     let mut qb = QueryBuilder::<Postgres>::new(
         "with m as (
            select p.id, p.store_id, s.name as store_name, p.name, p.packaging, p.thumbnail, p.price,
@@ -267,7 +305,7 @@ pub async fn search(State(s): State<AppState>, user: MaybeUser, RawQuery(raw): R
                   (f.product_id is not null) as is_fav,
                   ",
     );
-    push_relevance(&mut qb, &words);
+    push_relevance(&mut qb, words);
     qb.push(
         " as relevance
            from products p
@@ -276,11 +314,8 @@ pub async fn search(State(s): State<AppState>, user: MaybeUser, RawQuery(raw): R
     )
     .push_bind(uid)
     .push(" where p.available");
-    for w in &words {
+    for w in words {
         push_match(&mut qb, w);
-    }
-    if !p.stores.is_empty() {
-        qb.push(" and p.store_id = any(").push_bind(p.stores.clone()).push(")");
     }
     if p.favorites {
         qb.push(" and f.product_id is not null");
@@ -288,13 +323,7 @@ pub async fn search(State(s): State<AppState>, user: MaybeUser, RawQuery(raw): R
     if p.offers {
         qb.push(" and p.regular_price > p.price");
     }
-    if let Some(c) = p.cat1.as_ref().filter(|c| !c.is_empty()) {
-        qb.push(" and p.cat1 = ").push_bind(c.clone());
-    }
-    if let Some(c) = p.cat2.as_ref().filter(|c| !c.is_empty()) {
-        qb.push(" and p.cat2 = ").push_bind(c.clone());
-    }
-    qb.push(diet_sql(p.diet));
+    push_filters(&mut qb, p);
     qb.push(
         ")
          select id, store_id, store_name, name, packaging, thumbnail, price::text as price,
@@ -305,12 +334,30 @@ pub async fn search(State(s): State<AppState>, user: MaybeUser, RawQuery(raw): R
     if p.offers {
         qb.push("store_name, relevance, discount desc, name, id");
     } else {
-        // Without search text every relevance is 0, which leaves A→Z.
         qb.push("is_fav desc, relevance, starts_with_digit, sort_name, id");
     }
     qb.push(" limit ").push_bind(p.limit + 1).push(" offset ").push_bind(p.offset);
+    qb
+}
 
-    let mut items: Vec<ProductHit> = qb.build_query_as().fetch_all(&s.db).await?;
+/// Accent- and case-insensitive search: every word must start a word of the name, allowing Spanish
+/// plurals, the synonyms in `search/synonyms.txt` and, for words found nowhere, a typo.
+/// With search text, results are ordered by relevance (see `push_relevance`); without it,
+/// alphabetically (names starting with a number last). The user's matching favorites come first.
+/// Offers are ordered by store, then relevance, then biggest discount.
+/// Fetches limit+1 rows to tell the client whether there is another page.
+pub async fn search(State(s): State<AppState>, user: MaybeUser, RawQuery(raw): RawQuery) -> ApiResult<Response> {
+    let uid = user.require()?;
+    let p = parse_search(&query_map(raw.as_deref()))?;
+    let words = look_up(&s.db, &p.q).await?;
+
+    // Without search text every relevance is 0, which leaves A→Z.
+    let browsing = words.is_empty() && !p.offers && !p.favorites;
+    let mut qb = if browsing { browse_query(&p, uid) } else { search_query(&p, &words, uid) };
+    // A cached plan is made for an average user and an unknown page: far slower on the others.
+    let query = qb.build_query_as().persistent(!browsing);
+
+    let mut items: Vec<ProductHit> = query.fetch_all(&s.db).await?;
     let has_more = items.len() as i64 > p.limit;
     items.truncate(p.limit as usize);
     let next = if has_more { Some(p.offset + p.limit) } else { None };
@@ -373,6 +420,14 @@ mod tests {
 
     fn q(pairs: &[(&str, &str)]) -> HashMap<String, String> {
         pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+
+    /// Postgres ignores the index as soon as the expressions differ.
+    #[test]
+    fn browse_order_is_the_one_indexed() {
+        let index = include_str!("../../migrations/0014_product_browse_index.sql");
+        let columns = format!("({STARTS_WITH_DIGIT}, ({NAME} COLLATE \"C\"), id) WHERE available").replace("p.name", "name");
+        assert!(index.contains(&columns), "{columns}");
     }
 
     #[test]

@@ -48,6 +48,7 @@ pub const MIGRATIONS: &[Migration] = &[
     migration!("0011_list_batches", 1796497279330),
     migration!("0012_weekly_menu", 1796498258884),
     migration!("0013_refresh_token_rotation", 1797237200013),
+    migration!("0014_product_browse_index", 1798200000000),
 ];
 
 const LOCK_KEY: i64 = 0x6c69_7374_6163_6f6d; // "listacom"
