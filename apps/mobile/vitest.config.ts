@@ -1,9 +1,9 @@
 import { defineConfig } from 'vitest/config';
 
-// Unit tests cover the pure state machines only (no React Native runtime needed).
+// Unit tests cover the state machines and the modules in lib that need no React Native runtime.
 export default defineConfig({
   test: {
-    include: ['src/lib/machines/**/*.test.ts'],
+    include: ['src/lib/**/*.test.ts'],
     environment: 'node',
   },
 });
