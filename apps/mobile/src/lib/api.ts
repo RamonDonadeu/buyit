@@ -127,11 +127,13 @@ export class ApiError extends Error {
 }
 
 const REFRESH_KEY = 'refreshToken';
-/** How long callers wait for a refresh. The refresh itself goes on: its answer holds the only valid token. */
+/** How long reads and the app start wait for a refresh. It goes on: its answer holds the only valid token. */
 const REFRESH_LIMIT_MS = 20_000;
 /** A refresh is lost once the server has answered this many checks, one every 10 s, and never the refresh. */
 const REFRESH_LOST_AFTER_CHECKS = 15;
 const REFRESH_CHECK_MS = 10_000;
+/** Tokens tried in one refresh while other tabs keep saving newer ones. */
+const REFRESH_MAX_TRIES = 5;
 let accessToken: string | null = null;
 
 let onSessionExpired: (() => void) | null = null;
@@ -157,7 +159,8 @@ async function authed<T>(path: string, init: RequestInit = {}, slot?: string): P
     return await request<T>(path, init, true, slot);
   } catch (e) {
     if (!(e instanceof ApiError && e.status === 401)) throw e;
-    const result = await api.restore();
+    // A change waits for as long as it takes: giving up would undo it on screen.
+    const result = await (init.method ? api.refresh() : api.restore());
     if (result.kind === 'unreachable') throw new ApiError('network_error', 0);
     if (result.kind === 'none') {
       onSessionExpired?.();
@@ -233,7 +236,9 @@ async function cancelWhenLost(refresh: AbortController) {
   refresh.abort();
 }
 
-async function refreshSession(retried = false): Promise<RestoreResult> {
+async function refreshSession(tries = 1): Promise<RestoreResult> {
+  const tryNewer = (): RestoreResult | Promise<RestoreResult> =>
+    tries < REFRESH_MAX_TRIES ? refreshSession(tries + 1) : { kind: 'unreachable' };
   const refreshToken = await storage.get(REFRESH_KEY);
   if (!refreshToken) return { kind: 'none' };
   const call = new AbortController();
@@ -247,14 +252,13 @@ async function refreshSession(retried = false): Promise<RestoreResult> {
     const stored = await storage.get(REFRESH_KEY);
     if (stored === refreshToken) return { kind: 'restored', session: await persist(session) };
     // Signed out meanwhile, here or in another tab, or a newer token was saved: this answer is void.
-    if (!stored) return { kind: 'none' };
-    return retried ? { kind: 'unreachable' } : refreshSession(true);
+    return stored ? tryNewer() : { kind: 'none' };
   } catch (e) {
     // The server said no (expired, revoked, malformed): the session is over, drop the token.
     // 408/429 are "try again later", like a network failure.
     if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429) {
       const stored = await storage.get(REFRESH_KEY);
-      if (!retried && refreshRejected(refreshToken, stored) === 'retry') return refreshSession(true);
+      if (refreshRejected(refreshToken, stored) === 'retry') return tryNewer();
       // Never delete a newer token another tab saved: only the one that was rejected.
       if (stored === refreshToken) await storage.remove(REFRESH_KEY);
       return { kind: 'none' };
@@ -276,12 +280,17 @@ export const api = {
   google: (idToken: string) =>
     request<Session>('/auth/google', { method: 'POST', body: JSON.stringify({ idToken }) }).then(persist),
 
-  /** Resumes the session from the stored refresh token. A slow answer still counts after "unreachable". */
-  restore(): Promise<RestoreResult> {
+  /** Resumes the session from the stored refresh token, joining the refresh in flight if there is one. */
+  refresh(): Promise<RestoreResult> {
     refreshing ??= refreshSession().finally(() => {
       refreshing = null;
     });
-    return Promise.race([refreshing, wait(REFRESH_LIMIT_MS).then((): RestoreResult => ({ kind: 'unreachable' }))]);
+    return refreshing;
+  },
+
+  /** Same, but "unreachable" after a while. The refresh goes on and its answer still counts. */
+  restore(): Promise<RestoreResult> {
+    return Promise.race([api.refresh(), wait(REFRESH_LIMIT_MS).then((): RestoreResult => ({ kind: 'unreachable' }))]);
   },
 
   households: () => authed<Household[]>('/households'),

@@ -119,6 +119,37 @@ describe('slow session refresh', () => {
     expect(refreshes.map((r) => r.sent)).toEqual(['old', 'new']);
   });
 
+  it('holds changes during a slow refresh and saves each once, in order', async () => {
+    const received: string[] = [];
+    const plain = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((url, init) => {
+      if (init?.method !== 'PATCH') return plain(url, init);
+      const auth = (init.headers as Record<string, string>).authorization;
+      if (auth !== 'Bearer access-saves') return Promise.resolve(new Response('{"error":"unauthorized"}', { status: 401 }));
+      received.push(String(url).split('/').pop() + String(init.body));
+      return Promise.resolve(answer({ ok: true }));
+    });
+    // The store's queue: each change is sent when the one before it has ended.
+    const first = api.updateItem('a', { checked: true });
+    const second = first.then(() => api.updateItem('b', { quantity: 2 }));
+    const third = second.then(() => api.updateItem('a', { checked: false }));
+    await pass(25);
+    expect(received).toEqual([]);
+    refreshes[0].reply('saves');
+    await pass(0);
+    await third;
+    expect(received).toEqual(['a{"checked":true}', 'b{"quantity":2}', 'a{"checked":false}']);
+    expect(refreshes).toHaveLength(1);
+  });
+
+  it('lets a read give up while a change goes on waiting', async () => {
+    fetchMock.mockImplementationOnce(async () => new Response('{"error":"unauthorized"}', { status: 401 }));
+    const read = expect(api.stores()).rejects.toMatchObject({ code: 'network_error' });
+    await pass(20);
+    await read;
+    expect(refreshes).toHaveLength(1);
+  });
+
   it('starts over when the answer never comes, keeping the token', async () => {
     api.restore();
     await pass(149);
@@ -168,5 +199,30 @@ describe('slow session refresh', () => {
     await pass(0);
     expect(saved.get(TOKEN)).toBe('newer');
     expect(refreshes.map((r) => r.sent)).toEqual(['old', 'newer']);
+  });
+
+  it('follows newer tokens more than once, but not for ever', async () => {
+    const twice = api.refresh();
+    for (const newer of ['t1', 't2']) {
+      await pass(0);
+      saved.set(TOKEN, newer);
+      refreshes.at(-1)!.reply('void');
+    }
+    await pass(0);
+    refreshes[2].reply('good');
+    expect((await twice).kind).toBe('restored');
+    expect(saved.get(TOKEN)).toBe('good');
+
+    refreshes = [];
+    const endless = api.refresh();
+    for (let i = 0; i < 5; i++) {
+      await pass(0);
+      saved.set(TOKEN, `n${i}`);
+      if (i % 2) refreshes.at(-1)!.reject();
+      else refreshes.at(-1)!.reply('void');
+    }
+    expect(await endless).toEqual({ kind: 'unreachable' });
+    expect(refreshes).toHaveLength(5);
+    expect(saved.get(TOKEN)).toBe('n4');
   });
 });

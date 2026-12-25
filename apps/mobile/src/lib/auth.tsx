@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, type ReactNode } from 'react';
-import { api, setOnSessionExpired, type Session, type User } from './api';
+import { api, setOnSessionExpired, type RestoreResult, type Session, type User } from './api';
 import { initialSession, restoreEvent, sessionReducer, type SessionState } from './machines/session';
 
 interface AuthState {
@@ -31,14 +31,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Runs at startup and after each RETRY (both enter "restoring").
   useEffect(() => {
     if (session.status !== 'restoring') return;
-    let current = true;
-    api.restore().then((r) => {
-      if (!current) return;
+    const settle = (r: RestoreResult) =>
       dispatch(restoreEvent(r.kind === 'restored' ? { kind: 'restored', user: r.session.user } : r));
-    });
-    return () => {
-      current = false;
-    };
+    // The first may give up on a slow answer; the second brings it, and the reducer drops repeats.
+    api.restore().then(settle);
+    api.refresh().then(settle);
   }, [session.status]);
 
   const wrap = useCallback(
