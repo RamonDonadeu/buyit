@@ -1,4 +1,5 @@
 import { Platform } from 'react-native';
+import { forgetKept, keepUser, readKeptUser } from './kept';
 import type { CostFigures, RecipeCost } from './machines/cost';
 import type { Ingredient, RecipeInput } from './machines/recipe-form';
 import type { Choice, MatchInput, Reviewed, Suggestion, Wanted } from './machines/review';
@@ -127,11 +128,19 @@ export class ApiError extends Error {
 }
 
 const REFRESH_KEY = 'refreshToken';
+// A network that swallows requests must not leave the app waiting for ever. Short enough to ask
+// again while the API still accepts a token whose answer was lost (60 s).
+const REFRESH_TIMEOUT_MS = 15000;
 let accessToken: string | null = null;
 
-let onSessionExpired: (() => void) | null = null;
-export const setOnSessionExpired = (fn: (() => void) | null) => {
-  onSessionExpired = fn;
+/** Told what the server said about the session when a request had to refresh it. */
+interface SessionListener {
+  expired: () => void;
+  restored: (user: User) => void;
+}
+let listener: SessionListener | null = null;
+export const setSessionListener = (l: SessionListener | null) => {
+  listener = l;
 };
 
 /**
@@ -140,29 +149,32 @@ export const setOnSessionExpired = (fn: (() => void) | null) => {
  */
 export type RestoreResult = { kind: 'restored'; session: Session } | { kind: 'none' } | { kind: 'unreachable' };
 
-// Share one in-flight refresh between concurrent requests (refresh tokens are single-use).
+// Share one in-flight refresh between everyone who needs it (refresh tokens are single-use).
 let refreshing: Promise<RestoreResult> | null = null;
+// Counts sign outs, so a refresh that was in flight does not bring the session back.
+let signOuts = 0;
 
 /**
- * Authenticated request: on 401 it refreshes the session once and retries.
+ * Authenticated request: on 401, or with no access token yet (the app opened with the kept user), it
+ * refreshes the session once and then sends it.
  * Only a refresh the server rejects ends the session; a network failure just fails this request.
  */
 async function authed<T>(path: string, init: RequestInit = {}): Promise<T> {
-  try {
-    return await request<T>(path, init, true);
-  } catch (e) {
-    if (!(e instanceof ApiError && e.status === 401)) throw e;
-    refreshing ??= api.restore().finally(() => {
-      refreshing = null;
-    });
-    const result = await refreshing;
-    if (result.kind === 'unreachable') throw new ApiError('network_error', 0);
-    if (result.kind === 'none') {
-      onSessionExpired?.();
-      throw e;
+  if (accessToken) {
+    try {
+      return await request<T>(path, init, true);
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 401)) throw e;
     }
-    return request<T>(path, init, true);
   }
+  const result = await api.restore();
+  if (result.kind === 'unreachable') throw new ApiError('network_error', 0);
+  if (result.kind === 'none') {
+    listener?.expired();
+    throw new ApiError('unauthorized', 401);
+  }
+  listener?.restored(result.session.user);
+  return request<T>(path, init, true);
 }
 
 const json = (body: unknown) => JSON.stringify(body);
@@ -192,9 +204,59 @@ async function request<T>(path: string, init: RequestInit = {}, auth = false): P
 
 async function persist(session: Session): Promise<Session> {
   accessToken = session.accessToken;
-  await storage.set(REFRESH_KEY, session.refreshToken);
+  await storage.set(REFRESH_KEY, session.refreshToken).catch(async () => {
+    // Storage full: the session matters more than what is kept to open faster.
+    await forgetKept();
+    await storage.set(REFRESH_KEY, session.refreshToken);
+  });
+  await keepUser(session);
   return session;
 }
+
+async function refreshSession(retried = false): Promise<RestoreResult> {
+  const startedAt = signOuts;
+  const refreshToken = await storage.get(REFRESH_KEY);
+  if (!refreshToken) {
+    await forgetKept();
+    return { kind: 'none' };
+  }
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), REFRESH_TIMEOUT_MS);
+  try {
+    const session = await request<Session>('/auth/refresh', {
+      method: 'POST',
+      body: JSON.stringify({ refreshToken }),
+      signal: abort.signal,
+    });
+    // The connection dropped halfway through the answer.
+    if (!session.refreshToken) return { kind: 'unreachable' };
+    if (startedAt !== signOuts) {
+      revoke(session.refreshToken);
+      return { kind: 'unreachable' };
+    }
+    return { kind: 'restored', session: await persist(session) };
+  } catch (e) {
+    // The server said no (expired, revoked, malformed): the session is over, drop the token.
+    // 408/429 are "try again later", like a network failure.
+    if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429) {
+      const stored = await storage.get(REFRESH_KEY);
+      if (!retried && refreshRejected(refreshToken, stored) === 'retry') return refreshSession(true);
+      // Never delete a newer token another tab saved: only the one that was rejected.
+      if (stored === refreshToken) {
+        await storage.remove(REFRESH_KEY);
+        await forgetKept();
+      }
+      return { kind: 'none' };
+    }
+    // Network failure, 5xx, rate limit…: we just couldn't ask. Keep the token.
+    return { kind: 'unreachable' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const revoke = (refreshToken: string) =>
+  request('/auth/logout', { method: 'POST', body: JSON.stringify({ refreshToken }) }).catch(() => {});
 
 export const api = {
   register: (b: { email: string; password: string; name: string }) =>
@@ -207,29 +269,15 @@ export const api = {
     request<Session>('/auth/google', { method: 'POST', body: JSON.stringify({ idToken }) }).then(persist),
 
   /** Resumes the session from the stored refresh token. */
-  async restore(retried = false): Promise<RestoreResult> {
-    const refreshToken = await storage.get(REFRESH_KEY);
-    if (!refreshToken) return { kind: 'none' };
-    try {
-      const session = await request<Session>('/auth/refresh', {
-        method: 'POST',
-        body: JSON.stringify({ refreshToken }),
-      }).then(persist);
-      return { kind: 'restored', session };
-    } catch (e) {
-      // The server said no (expired, revoked, malformed): the session is over, drop the token.
-      // 408/429 are "try again later", like a network failure.
-      if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429) {
-        const stored = await storage.get(REFRESH_KEY);
-        if (!retried && refreshRejected(refreshToken, stored) === 'retry') return api.restore(true);
-        // Never delete a newer token another tab saved: only the one that was rejected.
-        if (stored === refreshToken) await storage.remove(REFRESH_KEY);
-        return { kind: 'none' };
-      }
-      // Network failure, 5xx, rate limit…: we just couldn't ask. Keep the token.
-      return { kind: 'unreachable' };
-    }
+  restore(): Promise<RestoreResult> {
+    refreshing ??= refreshSession().finally(() => {
+      refreshing = null;
+    });
+    return refreshing;
   },
+
+  /** The last known user of the saved session, to open before the server confirms it. */
+  keptUser: async (): Promise<User | null> => readKeptUser(await storage.get(REFRESH_KEY)),
 
   households: () => authed<Household[]>('/households'),
   updateHousehold: (id: string, b: { name?: string; size?: number; preferredStoreId?: string }) =>
@@ -320,10 +368,11 @@ export const api = {
 
   async logout(): Promise<void> {
     const refreshToken = await storage.get(REFRESH_KEY);
+    signOuts++;
     accessToken = null;
     await storage.remove(REFRESH_KEY);
-    if (refreshToken) {
-      await request('/auth/logout', { method: 'POST', body: JSON.stringify({ refreshToken }) }).catch(() => {});
-    }
+    await forgetKept();
+    // Not awaited: with no network the user must still get out at once.
+    if (refreshToken) revoke(refreshToken);
   },
 };

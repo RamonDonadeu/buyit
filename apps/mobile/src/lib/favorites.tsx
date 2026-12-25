@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { useToast } from '@/ui/toast';
 import { api, type ProductHit } from './api';
+import { useAuth } from './auth';
 
 interface Favorites {
   ids: Set<string>;
@@ -13,14 +14,17 @@ const Ctx = createContext<Favorites | null>(null);
 /** The user's favorite products; toggling is instant and synced in the background. */
 export function FavoritesProvider({ children }: { children: ReactNode }) {
   const toast = useToast();
+  const { status } = useAuth();
   const [ids, setIds] = useState<Set<string>>(new Set());
 
+  // Once the server confirms the session: opened offline, asking before would leave them unloaded.
   useEffect(() => {
+    if (status !== 'signedIn') return;
     api
       .favoriteIds()
       .then((list) => setIds(new Set(list)))
       .catch(() => {});
-  }, []);
+  }, [status]);
 
   const toggle = useCallback(
     (p: Pick<ProductHit, 'id' | 'name'>) => {

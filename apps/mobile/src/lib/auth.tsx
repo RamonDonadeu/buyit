@@ -1,13 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, type ReactNode } from 'react';
-import { api, setOnSessionExpired, type Session, type User } from './api';
+import { api, setSessionListener, type Session, type User } from './api';
 import { initialSession, restoreEvent, sessionReducer, type SessionState } from './machines/session';
 
 interface AuthState {
   /** Explicit session state; see machines/session.ts for the transitions. */
   status: SessionState['status'];
-  /** The signed-in user (null in every other state). */
+  /** The signed-in user, or the last known one while the session is "resumed" (null otherwise). */
   user: User | null;
-  /** True while the saved session is being resumed. */
+  /** True while there is no known user yet and the saved session is being resumed. */
   loading: boolean;
   /** From "unreachable": try to resume the saved session again. */
   retry: () => void;
@@ -23,19 +23,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, dispatch] = useReducer(sessionReducer, initialSession);
 
   useEffect(() => {
-    // A refresh the server rejected (mid-session): back to login.
-    setOnSessionExpired(() => dispatch({ type: 'EXPIRED' }));
-    return () => setOnSessionExpired(null);
+    setSessionListener({
+      // A refresh the server rejected (mid-session): back to login.
+      expired: () => dispatch({ type: 'EXPIRED' }),
+      restored: (user) => dispatch({ type: 'RESTORED', user }),
+    });
+    return () => setSessionListener(null);
   }, []);
 
-  // Runs at startup and after each RETRY (both enter "restoring").
+  // Runs at startup and after each RETRY (both enter "restoring"), and once more when it opened with
+  // the kept user ("resumed"), to confirm the session.
   useEffect(() => {
-    if (session.status !== 'restoring') return;
+    if (session.status !== 'restoring' && session.status !== 'resumed') return;
     let current = true;
-    api.restore().then((r) => {
+    const resume = async () => {
+      const user = session.status === 'restoring' ? await api.keptUser() : null;
+      if (!current) return;
+      if (user) return dispatch({ type: 'KEPT', user });
+      const r = await api.restore();
       if (!current) return;
       dispatch(restoreEvent(r.kind === 'restored' ? { kind: 'restored', user: r.session.user } : r));
-    });
+    };
+    resume();
     return () => {
       current = false;
     };
@@ -54,7 +63,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const value = useMemo<AuthState>(
     () => ({
       status: session.status,
-      user: session.status === 'signedIn' ? session.user : null,
+      user: session.status === 'signedIn' || session.status === 'resumed' ? session.user : null,
       loading: session.status === 'restoring',
       retry: () => dispatch({ type: 'RETRY' }),
       signIn: wrap(api.login),

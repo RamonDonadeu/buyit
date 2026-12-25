@@ -4,20 +4,26 @@ import type { User } from '../api';
  * Session lifecycle.
  *
  *   restoring ──RESTORED──▶ signedIn ──SIGNED_OUT / EXPIRED──▶ signedOut
- *       │  └────NO_SESSION──────────────────────────────────▶ signedOut ──SIGNED_IN──▶ signedIn
+ *       │  │ └──NO_SESSION──────────────────────────────────▶ signedOut ──SIGNED_IN──▶ signedIn
+ *       │  └────KEPT──▶ resumed ──RESTORED──▶ signedIn
+ *       │                  └──NO_SESSION / EXPIRED / SIGNED_OUT──▶ signedOut
  *       └──UNREACHABLE──▶ unreachable ──RETRY──▶ restoring
  *                              └──SIGNED_OUT──▶ signedOut   ("use another account")
  *
+ * "resumed" is the last known user of the saved session, shown while the server has not confirmed it
+ * yet. Being offline leaves it there: every request asks the server again (see authed in lib/api.ts).
  * "unreachable" exists so that being offline is never mistaken for being logged out: the saved
  * session is kept and the user can retry instead of being sent to the login screen.
  */
 export type SessionState =
   | { status: 'restoring' }
+  | { status: 'resumed'; user: User }
   | { status: 'signedIn'; user: User }
   | { status: 'signedOut' }
   | { status: 'unreachable' };
 
 export type SessionEvent =
+  | { type: 'KEPT'; user: User }
   | { type: 'RESTORED'; user: User }
   | { type: 'NO_SESSION' }
   | { type: 'UNREACHABLE' }
@@ -31,10 +37,16 @@ export const initialSession: SessionState = { status: 'restoring' };
 /** Pure transition function. Events that make no sense in a state leave it unchanged. */
 export function sessionReducer(state: SessionState, event: SessionEvent): SessionState {
   switch (event.type) {
+    case 'KEPT':
+      return state.status === 'restoring' ? { status: 'resumed', user: event.user } : state;
     case 'RESTORED':
-      return state.status === 'restoring' ? { status: 'signedIn', user: event.user } : state;
+      if (state.status === 'restoring' || state.status === 'resumed') return { status: 'signedIn', user: event.user };
+      // Another tab signed in with another account: this session is theirs now.
+      return state.status === 'signedIn' && state.user.id !== event.user.id
+        ? { status: 'signedIn', user: event.user }
+        : state;
     case 'NO_SESSION':
-      return state.status === 'restoring' ? { status: 'signedOut' } : state;
+      return state.status === 'restoring' || state.status === 'resumed' ? { status: 'signedOut' } : state;
     case 'UNREACHABLE':
       return state.status === 'restoring' ? { status: 'unreachable' } : state;
     case 'RETRY':
@@ -45,7 +57,7 @@ export function sessionReducer(state: SessionState, event: SessionEvent): Sessio
     case 'SIGNED_OUT':
       return { status: 'signedOut' };
     case 'EXPIRED':
-      return state.status === 'signedIn' ? { status: 'signedOut' } : state;
+      return state.status === 'signedIn' || state.status === 'resumed' ? { status: 'signedOut' } : state;
   }
 }
 
