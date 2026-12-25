@@ -43,7 +43,9 @@ restoring ──RESTORED──▶ signedIn ──SIGNED_OUT / EXPIRED──▶ s
 408 and 429 mean "unreachable" and keep it. Mid-session, `authed()` refreshes on a 401 and only
 dispatches `EXPIRED` when the server rejects the refresh. If the saved token changed while the
 refresh was in flight (another tab rotated it), `restore()` retries once with the new one, and it
-only ever deletes the token that was rejected.
+only ever deletes the token that was rejected. After 20 s without an answer the callers get
+`unreachable`, but the refresh stays the only one in flight and its late answer is saved, because the
+server has usually rotated the token by then. It is cancelled only after 150 s of a working connection.
 
 ### Paged list
 ```

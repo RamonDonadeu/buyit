@@ -127,9 +127,11 @@ export class ApiError extends Error {
 }
 
 const REFRESH_KEY = 'refreshToken';
-// Every request waits for the refresh in flight, so one that hangs must end. Shorter than the 60 s
-// the API still accepts a rotated token, in case only the answer was lost.
+/** How long callers wait for a refresh. The refresh itself goes on: its answer holds the only valid token. */
 const REFRESH_LIMIT_MS = 20_000;
+/** A refresh is lost once the server has answered this many checks, one every 10 s, and never the refresh. */
+const REFRESH_LOST_AFTER_CHECKS = 15;
+const REFRESH_CHECK_MS = 10_000;
 let accessToken: string | null = null;
 
 let onSessionExpired: (() => void) | null = null;
@@ -143,7 +145,7 @@ export const setOnSessionExpired = (fn: (() => void) | null) => {
  */
 export type RestoreResult = { kind: 'restored'; session: Session } | { kind: 'none' } | { kind: 'unreachable' };
 
-// Share one in-flight refresh between concurrent requests (refresh tokens are single-use).
+// The one refresh in flight (refresh tokens are single-use). It can outlive the callers that asked for it.
 let refreshing: Promise<RestoreResult> | null = null;
 
 /**
@@ -155,10 +157,7 @@ async function authed<T>(path: string, init: RequestInit = {}, slot?: string): P
     return await request<T>(path, init, true, slot);
   } catch (e) {
     if (!(e instanceof ApiError && e.status === 401)) throw e;
-    refreshing ??= api.restore().finally(() => {
-      refreshing = null;
-    });
-    const result = await refreshing;
+    const result = await api.restore();
     if (result.kind === 'unreachable') throw new ApiError('network_error', 0);
     if (result.kind === 'none') {
       onSessionExpired?.();
@@ -215,6 +214,58 @@ async function persist(session: Session): Promise<Session> {
   return session;
 }
 
+const wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
+
+/**
+ * Cancels a refresh that will never be answered, so that a new one can start. The proxy ends a request
+ * after 60 s, so an answer missing after 150 s of a working connection is not coming. Time offline or
+ * asleep does not count: an answer may still be on its way then, and cancelling would throw it away.
+ */
+async function cancelWhenLost(refresh: AbortController) {
+  for (let checks = 0; checks < REFRESH_LOST_AFTER_CHECKS; ) {
+    await wait(REFRESH_CHECK_MS);
+    if (refresh.signal.aborted) return;
+    const check = new AbortController();
+    const limit = setTimeout(() => check.abort(), REFRESH_CHECK_MS);
+    await request('/health', { signal: check.signal }).then(() => checks++, () => {});
+    clearTimeout(limit);
+  }
+  refresh.abort();
+}
+
+async function refreshSession(retried = false): Promise<RestoreResult> {
+  const refreshToken = await storage.get(REFRESH_KEY);
+  if (!refreshToken) return { kind: 'none' };
+  const call = new AbortController();
+  cancelWhenLost(call);
+  try {
+    const session = await request<Session>('/auth/refresh', {
+      method: 'POST',
+      body: JSON.stringify({ refreshToken }),
+      signal: call.signal,
+    });
+    const stored = await storage.get(REFRESH_KEY);
+    if (stored === refreshToken) return { kind: 'restored', session: await persist(session) };
+    // Signed out meanwhile, here or in another tab, or a newer token was saved: this answer is void.
+    if (!stored) return { kind: 'none' };
+    return retried ? { kind: 'unreachable' } : refreshSession(true);
+  } catch (e) {
+    // The server said no (expired, revoked, malformed): the session is over, drop the token.
+    // 408/429 are "try again later", like a network failure.
+    if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429) {
+      const stored = await storage.get(REFRESH_KEY);
+      if (!retried && refreshRejected(refreshToken, stored) === 'retry') return refreshSession(true);
+      // Never delete a newer token another tab saved: only the one that was rejected.
+      if (stored === refreshToken) await storage.remove(REFRESH_KEY);
+      return { kind: 'none' };
+    }
+    // Network failure, 5xx, rate limit…: we just couldn't ask. Keep the token.
+    return { kind: 'unreachable' };
+  } finally {
+    call.abort(); // ends the checks
+  }
+}
+
 export const api = {
   register: (b: { email: string; password: string; name: string }) =>
     request<Session>('/auth/register', { method: 'POST', body: JSON.stringify(b) }).then(persist),
@@ -225,34 +276,12 @@ export const api = {
   google: (idToken: string) =>
     request<Session>('/auth/google', { method: 'POST', body: JSON.stringify({ idToken }) }).then(persist),
 
-  /** Resumes the session from the stored refresh token. */
-  async restore(retried = false): Promise<RestoreResult> {
-    const refreshToken = await storage.get(REFRESH_KEY);
-    if (!refreshToken) return { kind: 'none' };
-    const limit = new AbortController();
-    const timer = setTimeout(() => limit.abort(), REFRESH_LIMIT_MS);
-    try {
-      const session = await request<Session>('/auth/refresh', {
-        method: 'POST',
-        body: JSON.stringify({ refreshToken }),
-        signal: limit.signal,
-      }).then(persist);
-      return { kind: 'restored', session };
-    } catch (e) {
-      // The server said no (expired, revoked, malformed): the session is over, drop the token.
-      // 408/429 are "try again later", like a network failure.
-      if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429) {
-        const stored = await storage.get(REFRESH_KEY);
-        if (!retried && refreshRejected(refreshToken, stored) === 'retry') return api.restore(true);
-        // Never delete a newer token another tab saved: only the one that was rejected.
-        if (stored === refreshToken) await storage.remove(REFRESH_KEY);
-        return { kind: 'none' };
-      }
-      // Network failure, 5xx, rate limit…: we just couldn't ask. Keep the token.
-      return { kind: 'unreachable' };
-    } finally {
-      clearTimeout(timer);
-    }
+  /** Resumes the session from the stored refresh token. A slow answer still counts after "unreachable". */
+  restore(): Promise<RestoreResult> {
+    refreshing ??= refreshSession().finally(() => {
+      refreshing = null;
+    });
+    return Promise.race([refreshing, wait(REFRESH_LIMIT_MS).then((): RestoreResult => ({ kind: 'unreachable' }))]);
   },
 
   households: () => authed<Household[]>('/households'),
