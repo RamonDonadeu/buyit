@@ -22,6 +22,7 @@ union of states, a pure transition function, and tests. Rules:
 | Resource (one request) | `loading`, `ready`, `reloading`, `failed` | `lib/machines/resource.ts` + `lib/use-resource.ts`, used by the Categorías and recipe screens | `resource.test.ts` |
 | Recipe save | `editing` → `saving` → `saved` / `failed(offline\|gone\|rejected\|photo\|photoRejected)` → `saving` (the two photo failures leave the recipe saved) | `lib/machines/recipe-form.ts`, used by `app/receta/editar.tsx` | `recipe-form.test.ts` |
 | Lists load | `loading` → `ready` / `failed` (a later poll failure keeps `ready`) | `ListsStatus` in `lib/list-store.tsx`, used by `app/(tabs)/index.tsx` | — |
+| Polling (active list, all lists) | `waiting` → `loading` → `overdue`; `hidden` while the page or app is in the background | `lib/machines/polling.ts` + `lib/poller.ts`, used by `lib/list-store.tsx` | `polling.test.ts`, `poller.test.ts` |
 | Lista dialog | `none` / `deleteList` / `bulk(restore\|clear)` (one at a time) | `ListDialog` in `app/(tabs)/index.tsx` | — |
 | Sending reviewed ingredients | `idle` → `sending` → `sent` / `failed` → `sending` (same batch id while the content is the same) | `lib/machines/review.ts`, used by `ui/ingredient-review.tsx` | `review.test.ts` |
 | Weekly menu panel | `none` / `add(date, meal)` / `diners(date, meal)` / `entry` (one at a time; the week itself is a Resource) | `Panel` in `app/(tabs)/menu.tsx`, calendar in `lib/machines/week.ts` | `week.test.ts` |
