@@ -497,3 +497,134 @@ async fn validates_list_items() {
     let created_at = created.body["createdAt"].as_str().unwrap();
     assert!(Regex::new(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$").unwrap().is_match(created_at), "{created_at}");
 }
+
+/// Polls `uri` with the validator of an earlier response and checks the only promise that matters:
+/// a 304 if and only if the full response is still the same.
+async fn poll(app: &TestApp, token: &str, uri: &str, seen: &common::Res) -> StatusCode {
+    let bearer = format!("Bearer {token}");
+    let tag = seen.headers["etag"].to_str().unwrap();
+    let res = app.request("GET", uri, &[("authorization", &bearer), ("if-none-match", tag)], None).await;
+    let full = app.get(uri, token).await;
+    assert_eq!(res.headers["etag"], full.headers["etag"]);
+    assert_eq!(res.headers["cache-control"], "no-store");
+    assert_eq!(full.headers["cache-control"], "no-store");
+    if full.body == seen.body {
+        assert_eq!((res.status, &res.body), (StatusCode::NOT_MODIFIED, &Value::Null), "{uri}");
+    } else {
+        assert_eq!((res.status, &res.body), (StatusCode::OK, &full.body), "{uri}");
+    }
+    res.status
+}
+
+#[tokio::test]
+async fn answers_304_only_while_the_response_would_be_the_same() {
+    let app = TestApp::new().await;
+    let a = app.signup("Ana").await;
+    let b = app.signup("Beto").await;
+    let home = app.get("/households", &a).await.body[0]["id"].clone();
+    let invite = app.call("POST", &format!("/households/{}/invites", home.as_str().unwrap()), Some(&a), None).await.body;
+    app.call("POST", "/households/join", Some(&b), Some(json!({ "code": invite["code"] }))).await;
+    let list = app.call("POST", "/lists", Some(&a), Some(json!({ "householdId": home, "name": "Semana" }))).await.body;
+    let list = list["id"].as_str().unwrap().to_string();
+    let uri = format!("/lists/{list}");
+    let items = format!("{uri}/items");
+
+    // A product of its own: other tests read the catalog at the same time.
+    let product: String = sqlx::query_scalar(
+        "insert into products (store_id, external_id, name, price) values ('mercadona', $1, 'Etag', 1.50) returning id::text",
+    )
+    .bind(format!("etag-{list}"))
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+
+    const SAME: StatusCode = StatusCode::NOT_MODIFIED;
+    const CHANGED: StatusCode = StatusCode::OK;
+    let mut detail = app.get(&uri, &b).await;
+    let mut lists = app.get("/lists", &b).await;
+    assert_eq!(poll(&app, &b, &uri, &detail).await, SAME, "an empty list");
+    assert_eq!(poll(&app, &b, "/lists", &lists).await, SAME);
+
+    // Each change by Ana, and what Beto's next poll of the list and of all lists must answer.
+    let first = app.call("POST", &items, Some(&a), Some(json!({ "productId": product }))).await.body;
+    let first = format!("/items/{}", first["id"].as_str().unwrap());
+    assert_eq!(poll(&app, &b, &uri, &detail).await, CHANGED, "item added");
+    assert_eq!(poll(&app, &b, "/lists", &lists).await, CHANGED, "item added");
+    let second = app.call("POST", &items, Some(&a), Some(json!({ "name": "Pan" }))).await.body;
+    let second = format!("/items/{}", second["id"].as_str().unwrap());
+
+    let (first, second) = (first.as_str(), second.as_str());
+    let steps = [
+        ("quantity", "PATCH", first, Some(json!({ "quantity": 2 })), CHANGED, SAME),
+        ("checked", "PATCH", first, Some(json!({ "checked": true })), CHANGED, CHANGED),
+        ("unchecked", "PATCH", first, Some(json!({ "checked": false })), CHANGED, CHANGED),
+        ("other checked", "PATCH", second, Some(json!({ "checked": true })), CHANGED, CHANGED),
+        ("item renamed", "PATCH", second, Some(json!({ "name": "Pan de molde" })), CHANGED, SAME),
+        ("list renamed", "PATCH", uri.as_str(), Some(json!({ "name": "Otra" })), CHANGED, CHANGED),
+        ("item removed", "DELETE", second, None, CHANGED, CHANGED),
+    ];
+    for (what, method, target, body, on_detail, on_lists) in steps {
+        detail = app.get(&uri, &b).await;
+        lists = app.get("/lists", &b).await;
+        assert!(app.call(method, target, Some(&a), body).await.status.is_success(), "{what}");
+        assert_eq!(poll(&app, &b, &uri, &detail).await, on_detail, "{what}");
+        assert_eq!(poll(&app, &b, "/lists", &lists).await, on_lists, "{what}");
+    }
+
+    // The catalog refresh and everything else around the list. The response carries none of the
+    // fields marked SAME; if one is ever added, `poll` fails until the validator covers it.
+    let user = "(select user_id from household_members where household_id = $1::uuid and role = 'member')";
+    for (what, sql, on_detail) in [
+        ("price", "update products set price = 1.75 where id = $2::uuid and $1 is not null".to_string(), CHANGED),
+        ("price gone", "update products set price = null where id = $2::uuid and $1 is not null".to_string(), CHANGED),
+        ("thumbnail", "update products set thumbnail = 'x' where id = $2::uuid and $1 is not null".to_string(), CHANGED),
+        ("packaging", "update products set packaging = 'x' where id = $2::uuid and $1 is not null".to_string(), CHANGED),
+        ("product name", "update products set name = 'x' where id = $2::uuid and $1 is not null".to_string(), SAME),
+        ("availability", "update products set available = false where id = $2::uuid and $1 is not null".to_string(), SAME),
+        ("favourite", format!("insert into favorites (user_id, product_id) select {user}, $2::uuid"), SAME),
+        ("user name", format!("update users set name = 'x' where $2 <> '' and id = {user}"), SAME),
+        ("product deleted", "delete from products where id = $2::uuid and $1 is not null".to_string(), CHANGED),
+    ] {
+        detail = app.get(&uri, &b).await;
+        lists = app.get("/lists", &b).await;
+        let done = sqlx::query(&sql).bind(home.as_str().unwrap()).bind(&product).execute(&app.db).await.unwrap();
+        assert_eq!(done.rows_affected(), 1, "{what}");
+        assert_eq!(poll(&app, &b, &uri, &detail).await, on_detail, "{what}");
+        assert_eq!(poll(&app, &b, "/lists", &lists).await, SAME, "{what}");
+    }
+
+    // Two items trading values in one step.
+    app.call("POST", &items, Some(&a), Some(json!({ "name": "Sal", "quantity": 7 }))).await;
+    detail = app.get(&uri, &b).await;
+    sqlx::query("update list_items set quantity = case quantity when 7 then 2 else 7 end where list_id = $1::uuid")
+        .bind(&list)
+        .execute(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(poll(&app, &b, &uri, &detail).await, CHANGED, "values swapped between items");
+
+    // Access goes first: a valid validator is worth nothing to someone outside the household.
+    detail = app.get(&uri, &b).await;
+    lists = app.get("/lists", &b).await;
+    sqlx::query("delete from household_members where household_id = $1::uuid and role = 'member'")
+        .bind(home.as_str().unwrap())
+        .execute(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(poll(&app, &b, "/lists", &lists).await, CHANGED, "membership");
+    let bearer = format!("Bearer {b}");
+    let tag = detail.headers["etag"].to_str().unwrap();
+    let gone = app.request("GET", &uri, &[("authorization", &bearer), ("if-none-match", tag)], None).await;
+    assert_eq!((gone.status, gone.body), (StatusCode::NOT_FOUND, json!({ "error": "not_found" })));
+    let anonymous = app.request("GET", &uri, &[("if-none-match", tag)], None).await;
+    assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn lets_a_cross_origin_client_read_the_validator() {
+    let app = TestApp::new().await;
+    let h = app.signup("Origin").await;
+    let bearer = format!("Bearer {h}");
+    let res = app.request("GET", "/lists", &[("authorization", &bearer), ("origin", "http://localhost:8081")], None).await;
+    assert_eq!(res.headers["access-control-expose-headers"], "etag");
+}
