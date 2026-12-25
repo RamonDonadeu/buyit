@@ -7,8 +7,10 @@ and writes `dist/sw.js`, a service worker that precaches that build so the app o
 
 - `public/` is copied as-is: `index.html` (meta tags, manifest link, early install-prompt capture),
   `manifest.webmanifest` and `icons/` (regenerate with `node scripts/generate-web-icons.mjs`).
-- The worker never touches `/api` or other origins. New deploys are installed in the background and
-  applied when the user taps *Actualizar* (`src/lib/pwa.tsx`, `src/lib/machines/pwa.ts`).
+- The worker never touches `/api` or other origins. It serves the page from the cache, without waiting
+  for the network. New deploys are installed in the background and applied when the user taps
+  *Actualizar*, or the next time the app opens after closing it (`src/lib/pwa.tsx`,
+  `src/lib/machines/pwa.ts`).
 - Serve `index.html`, `sw.js` and `manifest.webmanifest` with `Cache-Control: no-cache`;
   `/_expo/static/` is content-hashed and can be cached as immutable. Unknown paths fall back to
   `index.html`.
