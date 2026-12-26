@@ -12,9 +12,12 @@ services:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U cesta -d cesta"]
-      interval: 10s
+      interval: 60s
       timeout: 5s
-      retries: 10
+      retries: 5
+      # Checks often only while starting, so the API does not wait a minute for the database.
+      start_period: 60s
+      start_interval: 2s
 
   api:
     build:
