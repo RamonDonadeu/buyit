@@ -1,6 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { AppState } from 'react-native';
 import { useToast } from '@/ui/toast';
 import { api, type ListItem, type ListSummary, type ProductHit } from './api';
+import { createPoller } from './poller';
 import { storage } from './storage';
 
 const ACTIVE_KEY = 'activeList';
@@ -44,7 +46,7 @@ let tmpCounter = 0;
  * Shared state for the active shopping list, used by both the Lista and Buscar tabs.
  * Every change is applied locally first (instant UI), then sent to the API through a
  * serial queue so requests never reorder. Polling keeps it in sync with other members,
- * but poll results are ignored while local changes are still in flight.
+ * but only from a request that began with no local change in flight and saw none begin.
  */
 export function ListStoreProvider({ children }: { children: ReactNode }) {
   const toast = useToast();
@@ -59,18 +61,22 @@ export function ListStoreProvider({ children }: { children: ReactNode }) {
   const queue = useRef<Promise<void>>(Promise.resolve());
   const pending = useRef(0);
   const seq = useRef(0);
+  /** Lists created or deleted here: an answer asked for before one of them is stale. */
+  const listChanges = useRef(0);
   const realIds = useRef(new Map<string, string>());
   const rid = (id: string) => realIds.current.get(id) ?? id;
 
-  const loadItems = useCallback(async () => {
+  const loadItems = useCallback(async (signal: AbortSignal) => {
     const listId = activeRef.current;
-    if (!listId) return;
+    // A read sent next to a change may miss it; the queue refreshes when it empties.
+    if (!listId || pending.current > 0) return false;
     const startSeq = seq.current;
-    const detail = await api.list(listId);
+    const detail = await api.list(listId, signal);
     // Drop stale responses: a local change happened meanwhile, or the user switched lists.
-    if (pending.current > 0 || seq.current !== startSeq || activeRef.current !== listId) return;
+    if (signal.aborted || pending.current > 0 || seq.current !== startSeq || activeRef.current !== listId) return;
     setItems(detail.items);
   }, []);
+  const itemsPoll = useMemo(() => createPoller(loadItems, POLL_ITEMS_MS), [loadItems]);
 
   const activate = useCallback(
     (id: string) => {
@@ -78,19 +84,21 @@ export function ListStoreProvider({ children }: { children: ReactNode }) {
       setActiveId(id);
       setItems([]);
       storage.set(ACTIVE_KEY, id).catch(() => {});
-      loadItems().catch(() => {});
+      itemsPoll.refresh();
     },
-    [loadItems],
+    [itemsPoll],
   );
 
-  const loadLists = useCallback(async () => {
-    let all = await api.lists();
+  const loadLists = useCallback(async (signal?: AbortSignal) => {
+    const startChanges = listChanges.current;
+    let all = await api.lists(signal);
     if (all.length === 0) {
       // First run: give the user a list to start with.
       const [home] = await api.households();
       if (home) await api.createList(home.id, 'Mi compra');
-      all = await api.lists();
+      all = await api.lists(signal);
     }
+    if (signal?.aborted || listChanges.current !== startChanges) return;
     setLists(all);
     if (!activeRef.current || !all.some((l) => l.id === activeRef.current)) {
       const saved = await storage.get(ACTIVE_KEY);
@@ -101,25 +109,31 @@ export function ListStoreProvider({ children }: { children: ReactNode }) {
   }, [activate]);
 
   // A failure only shows when nothing has loaded yet; later poll failures keep the lists on screen.
-  const loadListsOrFail = useCallback(
-    () => loadLists().catch(() => setStatus((s) => (s === 'ready' ? s : 'failed'))),
+  const listsPoll = useMemo(
+    () => createPoller(loadLists, POLL_LISTS_MS, () => setStatus((s) => (s === 'ready' ? s : 'failed'))),
     [loadLists],
   );
 
   const retryLoad = useCallback(() => {
     setStatus('loading');
-    loadListsOrFail();
-  }, [loadListsOrFail]);
+    listsPoll.refresh();
+  }, [listsPoll]);
 
   useEffect(() => {
-    loadListsOrFail();
-    const a = setInterval(() => loadItems().catch(() => {}), POLL_ITEMS_MS);
-    const b = setInterval(loadListsOrFail, POLL_LISTS_MS);
+    const polls = [listsPoll, itemsPoll];
+    // "inactive" (iOS: a call, the app switcher) still shows the app.
+    let hidden = AppState.currentState === 'background';
+    const stops = polls.map((p) => p.start(hidden));
+    const app = AppState.addEventListener('change', (next) => {
+      if ((next === 'background') === hidden) return;
+      hidden = !hidden;
+      polls.forEach((p) => p.setHidden(hidden));
+    });
     return () => {
-      clearInterval(a);
-      clearInterval(b);
+      app.remove();
+      stops.forEach((stop) => stop());
     };
-  }, [loadListsOrFail, loadItems]);
+  }, [listsPoll, itemsPoll]);
 
   const enqueue = useCallback(
     (op: () => Promise<unknown>) => {
@@ -131,10 +145,10 @@ export function ListStoreProvider({ children }: { children: ReactNode }) {
         .catch(() => toast('No se pudo guardar el cambio', 'alert-circle'))
         .finally(() => {
           pending.current--;
-          if (pending.current === 0) loadItems().catch(() => {});
+          if (pending.current === 0) itemsPoll.refresh();
         });
     },
-    [loadItems, toast],
+    [itemsPoll, toast],
   );
 
   const setQty = useCallback(
@@ -222,6 +236,7 @@ export function ListStoreProvider({ children }: { children: ReactNode }) {
       const householdId = current?.householdId ?? (await api.households())[0]?.id;
       if (!householdId) return;
       const { id } = await api.createList(householdId, name);
+      listChanges.current++;
       setLists(await api.lists());
       activate(id);
     },
@@ -232,6 +247,7 @@ export function ListStoreProvider({ children }: { children: ReactNode }) {
     async (id: string) => {
       const name = lists.find((l) => l.id === id)?.name ?? 'La lista';
       await api.deleteList(id);
+      listChanges.current++;
       // If it was the active one, loadLists picks another (or creates "Mi compra" if none is left).
       if (activeRef.current === id) activeRef.current = null;
       await loadLists();

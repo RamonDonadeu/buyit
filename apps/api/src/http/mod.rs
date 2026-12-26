@@ -1,4 +1,5 @@
 pub mod client_ip;
+pub mod etag;
 pub mod rate_limit;
 
 use std::collections::HashMap;
@@ -124,6 +125,7 @@ fn cors(origins: &str) -> CorsLayer {
         .allow_origin(origin)
         .allow_methods([Method::GET, Method::HEAD, Method::POST, Method::PATCH, Method::PUT, Method::DELETE])
         .allow_headers(AllowHeaders::mirror_request())
+        .expose_headers([header::ETAG])
 }
 
 /// Answer CORS preflights with 204 like @fastify/cors (tower-http uses 200).

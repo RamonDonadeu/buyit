@@ -127,6 +127,13 @@ export class ApiError extends Error {
 }
 
 const REFRESH_KEY = 'refreshToken';
+/** How long reads and the app start wait for a refresh. It goes on: its answer holds the only valid token. */
+const REFRESH_LIMIT_MS = 20_000;
+/** A refresh is lost once the server has answered this many checks, one every 10 s, and never the refresh. */
+const REFRESH_LOST_AFTER_CHECKS = 15;
+const REFRESH_CHECK_MS = 10_000;
+/** Tokens tried in one refresh while other tabs keep saving newer ones. */
+const REFRESH_MAX_TRIES = 5;
 let accessToken: string | null = null;
 
 let onSessionExpired: (() => void) | null = null;
@@ -140,28 +147,26 @@ export const setOnSessionExpired = (fn: (() => void) | null) => {
  */
 export type RestoreResult = { kind: 'restored'; session: Session } | { kind: 'none' } | { kind: 'unreachable' };
 
-// Share one in-flight refresh between concurrent requests (refresh tokens are single-use).
+// The one refresh in flight (refresh tokens are single-use). It can outlive the callers that asked for it.
 let refreshing: Promise<RestoreResult> | null = null;
 
 /**
  * Authenticated request: on 401 it refreshes the session once and retries.
  * Only a refresh the server rejects ends the session; a network failure just fails this request.
  */
-async function authed<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function authed<T>(path: string, init: RequestInit = {}, slot?: string): Promise<T> {
   try {
-    return await request<T>(path, init, true);
+    return await request<T>(path, init, true, slot);
   } catch (e) {
     if (!(e instanceof ApiError && e.status === 401)) throw e;
-    refreshing ??= api.restore().finally(() => {
-      refreshing = null;
-    });
-    const result = await refreshing;
+    // A change waits for as long as it takes: giving up would undo it on screen.
+    const result = await (init.method ? api.refresh() : api.restore());
     if (result.kind === 'unreachable') throw new ApiError('network_error', 0);
     if (result.kind === 'none') {
       onSessionExpired?.();
       throw e;
     }
-    return request<T>(path, init, true);
+    return request<T>(path, init, true, slot);
   }
 }
 
@@ -171,10 +176,19 @@ const json = (body: unknown) => JSON.stringify(body);
 // back stale. Not on native: React Native's fetch polyfill rewrites the URL for "no-store".
 const NO_HTTP_CACHE: RequestInit = Platform.OS === 'web' ? { cache: 'no-store' } : {};
 
-async function request<T>(path: string, init: RequestInit = {}, auth = false): Promise<T> {
+/**
+ * Last full answer of each polled endpoint. When the server says it has not changed (304) the same
+ * object comes back, so nothing is downloaded and React sees equal state and skips the render.
+ */
+const lastAnswers = new Map<string, { path: string; etag: string; body: unknown }>();
+
+async function request<T>(path: string, init: RequestInit = {}, auth = false, slot?: string): Promise<T> {
+  const answer = slot === undefined ? undefined : lastAnswers.get(slot);
+  const known = answer?.path === path ? answer : undefined;
   // Only declare JSON when there is a body: an empty JSON body is rejected by the server.
   const headers: Record<string, string> = {
     ...(init.body ? { 'content-type': 'application/json' } : {}),
+    ...(known ? { 'if-none-match': known.etag } : {}),
     ...(init.headers as Record<string, string> | undefined),
   };
   if (auth && accessToken) headers.authorization = `Bearer ${accessToken}`;
@@ -185,8 +199,15 @@ async function request<T>(path: string, init: RequestInit = {}, auth = false): P
     throw new ApiError('network_error', 0);
   }
   if (res.status === 204) return undefined as T;
-  const body = await res.json().catch(() => ({}));
+  if (res.status === 304 && known) return known.body as T;
+  const body = await res.json().catch(() => {
+    // Cut off halfway (dropped connection, cancelled poll): not an empty answer.
+    if (res.ok) throw new ApiError('network_error', 0);
+    return {};
+  });
   if (!res.ok) throw new ApiError(body.error ?? 'unknown_error', res.status);
+  const etag = res.headers.get('etag');
+  if (slot !== undefined && etag) lastAnswers.set(slot, { path, etag, body });
   return body as T;
 }
 
@@ -194,6 +215,59 @@ async function persist(session: Session): Promise<Session> {
   accessToken = session.accessToken;
   await storage.set(REFRESH_KEY, session.refreshToken);
   return session;
+}
+
+const wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
+
+/**
+ * Cancels a refresh that will never be answered, so that a new one can start. The proxy ends a request
+ * after 60 s, so an answer missing after 150 s of a working connection is not coming. Time offline or
+ * asleep does not count: an answer may still be on its way then, and cancelling would throw it away.
+ */
+async function cancelWhenLost(refresh: AbortController) {
+  for (let checks = 0; checks < REFRESH_LOST_AFTER_CHECKS; ) {
+    await wait(REFRESH_CHECK_MS);
+    if (refresh.signal.aborted) return;
+    const check = new AbortController();
+    const limit = setTimeout(() => check.abort(), REFRESH_CHECK_MS);
+    await request('/health', { signal: check.signal }).then(() => checks++, () => {});
+    clearTimeout(limit);
+  }
+  refresh.abort();
+}
+
+async function refreshSession(tries = 1): Promise<RestoreResult> {
+  const tryNewer = (): RestoreResult | Promise<RestoreResult> =>
+    tries < REFRESH_MAX_TRIES ? refreshSession(tries + 1) : { kind: 'unreachable' };
+  const refreshToken = await storage.get(REFRESH_KEY);
+  if (!refreshToken) return { kind: 'none' };
+  const call = new AbortController();
+  cancelWhenLost(call);
+  try {
+    const session = await request<Session>('/auth/refresh', {
+      method: 'POST',
+      body: JSON.stringify({ refreshToken }),
+      signal: call.signal,
+    });
+    const stored = await storage.get(REFRESH_KEY);
+    if (stored === refreshToken) return { kind: 'restored', session: await persist(session) };
+    // Signed out meanwhile, here or in another tab, or a newer token was saved: this answer is void.
+    return stored ? tryNewer() : { kind: 'none' };
+  } catch (e) {
+    // The server said no (expired, revoked, malformed): the session is over, drop the token.
+    // 408/429 are "try again later", like a network failure.
+    if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429) {
+      const stored = await storage.get(REFRESH_KEY);
+      if (refreshRejected(refreshToken, stored) === 'retry') return tryNewer();
+      // Never delete a newer token another tab saved: only the one that was rejected.
+      if (stored === refreshToken) await storage.remove(REFRESH_KEY);
+      return { kind: 'none' };
+    }
+    // Network failure, 5xx, rate limit…: we just couldn't ask. Keep the token.
+    return { kind: 'unreachable' };
+  } finally {
+    call.abort(); // ends the checks
+  }
 }
 
 export const api = {
@@ -206,29 +280,17 @@ export const api = {
   google: (idToken: string) =>
     request<Session>('/auth/google', { method: 'POST', body: JSON.stringify({ idToken }) }).then(persist),
 
-  /** Resumes the session from the stored refresh token. */
-  async restore(retried = false): Promise<RestoreResult> {
-    const refreshToken = await storage.get(REFRESH_KEY);
-    if (!refreshToken) return { kind: 'none' };
-    try {
-      const session = await request<Session>('/auth/refresh', {
-        method: 'POST',
-        body: JSON.stringify({ refreshToken }),
-      }).then(persist);
-      return { kind: 'restored', session };
-    } catch (e) {
-      // The server said no (expired, revoked, malformed): the session is over, drop the token.
-      // 408/429 are "try again later", like a network failure.
-      if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429) {
-        const stored = await storage.get(REFRESH_KEY);
-        if (!retried && refreshRejected(refreshToken, stored) === 'retry') return api.restore(true);
-        // Never delete a newer token another tab saved: only the one that was rejected.
-        if (stored === refreshToken) await storage.remove(REFRESH_KEY);
-        return { kind: 'none' };
-      }
-      // Network failure, 5xx, rate limit…: we just couldn't ask. Keep the token.
-      return { kind: 'unreachable' };
-    }
+  /** Resumes the session from the stored refresh token, joining the refresh in flight if there is one. */
+  refresh(): Promise<RestoreResult> {
+    refreshing ??= refreshSession().finally(() => {
+      refreshing = null;
+    });
+    return refreshing;
+  },
+
+  /** Same, but "unreachable" after a while. The refresh goes on and its answer still counts. */
+  restore(): Promise<RestoreResult> {
+    return Promise.race([api.refresh(), wait(REFRESH_LIMIT_MS).then((): RestoreResult => ({ kind: 'unreachable' }))]);
   },
 
   households: () => authed<Household[]>('/households'),
@@ -285,10 +347,10 @@ export const api = {
   setMenuDiners: (householdId: string, b: { date: string; meal: Meal; diners: number | null }) =>
     authed<void>(`/households/${householdId}/menu/diners`, { method: 'PUT', body: json(b) }),
 
-  lists: () => authed<ListSummary[]>('/lists'),
+  lists: (signal?: AbortSignal) => authed<ListSummary[]>('/lists', { signal }, 'lists'),
   createList: (householdId: string, name: string) =>
     authed<{ id: string }>('/lists', { method: 'POST', body: json({ householdId, name }) }),
-  list: (id: string) => authed<ListDetail>(`/lists/${id}`),
+  list: (id: string, signal?: AbortSignal) => authed<ListDetail>(`/lists/${id}`, { signal }, 'list'),
   deleteList: (id: string) => authed<void>(`/lists/${id}`, { method: 'DELETE' }),
   addItem: (listId: string, b: { productId?: string; name?: string; quantity?: number }) =>
     authed<{ id: string }>(`/lists/${listId}/items`, { method: 'POST', body: json(b) }),
@@ -321,6 +383,7 @@ export const api = {
   async logout(): Promise<void> {
     const refreshToken = await storage.get(REFRESH_KEY);
     accessToken = null;
+    lastAnswers.clear();
     await storage.remove(REFRESH_KEY);
     if (refreshToken) {
       await request('/auth/logout', { method: 'POST', body: JSON.stringify({ refreshToken }) }).catch(() => {});

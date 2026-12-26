@@ -6,6 +6,7 @@ import type { User } from '../api';
  *   restoring ──RESTORED──▶ signedIn ──SIGNED_OUT / EXPIRED──▶ signedOut
  *       │  └────NO_SESSION──────────────────────────────────▶ signedOut ──SIGNED_IN──▶ signedIn
  *       └──UNREACHABLE──▶ unreachable ──RETRY──▶ restoring
+ *                              ├──RESTORED / NO_SESSION──▶ signedIn / signedOut   (a late answer)
  *                              └──SIGNED_OUT──▶ signedOut   ("use another account")
  *
  * "unreachable" exists so that being offline is never mistaken for being logged out: the saved
@@ -28,13 +29,15 @@ export type SessionEvent =
 
 export const initialSession: SessionState = { status: 'restoring' };
 
+const resuming = (state: SessionState) => state.status === 'restoring' || state.status === 'unreachable';
+
 /** Pure transition function. Events that make no sense in a state leave it unchanged. */
 export function sessionReducer(state: SessionState, event: SessionEvent): SessionState {
   switch (event.type) {
     case 'RESTORED':
-      return state.status === 'restoring' ? { status: 'signedIn', user: event.user } : state;
+      return resuming(state) ? { status: 'signedIn', user: event.user } : state;
     case 'NO_SESSION':
-      return state.status === 'restoring' ? { status: 'signedOut' } : state;
+      return resuming(state) ? { status: 'signedOut' } : state;
     case 'UNREACHABLE':
       return state.status === 'restoring' ? { status: 'unreachable' } : state;
     case 'RETRY':

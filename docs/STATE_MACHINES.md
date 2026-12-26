@@ -22,6 +22,7 @@ union of states, a pure transition function, and tests. Rules:
 | Resource (one request) | `loading`, `ready`, `reloading`, `failed` | `lib/machines/resource.ts` + `lib/use-resource.ts`, used by the Categorías and recipe screens | `resource.test.ts` |
 | Recipe save | `editing` → `saving` → `saved` / `failed(offline\|gone\|rejected\|photo\|photoRejected)` → `saving` (the two photo failures leave the recipe saved) | `lib/machines/recipe-form.ts`, used by `app/receta/editar.tsx` | `recipe-form.test.ts` |
 | Lists load | `loading` → `ready` / `failed` (a later poll failure keeps `ready`) | `ListsStatus` in `lib/list-store.tsx`, used by `app/(tabs)/index.tsx` | — |
+| Polling (active list, all lists) | `waiting` → `loading` → `overdue`; `hidden` while the page or app is in the background | `lib/machines/polling.ts` + `lib/poller.ts`, used by `lib/list-store.tsx` | `polling.test.ts`, `poller.test.ts` |
 | Lista dialog | `none` / `deleteList` / `bulk(restore\|clear)` (one at a time) | `ListDialog` in `app/(tabs)/index.tsx` | — |
 | Sending reviewed ingredients | `idle` → `sending` → `sent` / `failed` → `sending` (same batch id while the content is the same) | `lib/machines/review.ts`, used by `ui/ingredient-review.tsx` | `review.test.ts` |
 | Weekly menu panel | `none` / `add(date, meal)` / `diners(date, meal)` / `entry` (one at a time; the week itself is a Resource) | `Panel` in `app/(tabs)/menu.tsx`, calendar in `lib/machines/week.ts` | `week.test.ts` |
@@ -35,14 +36,17 @@ union of states, a pure transition function, and tests. Rules:
 restoring ──RESTORED──▶ signedIn ──SIGNED_OUT / EXPIRED──▶ signedOut ──SIGNED_IN──▶ signedIn
     │  └──NO_SESSION──────────────────────────────────────▶ signedOut
     └──UNREACHABLE──▶ unreachable ──RETRY──▶ restoring
+                          ├──RESTORED / NO_SESSION──▶ signedIn / signedOut   (a late answer)
                           └──SIGNED_OUT──▶ signedOut        ("Entrar con otra cuenta")
 ```
 `api.restore()` returns `{kind: 'restored' | 'none' | 'unreachable'}`. Only a 4xx from
 `/auth/refresh` (other than 408/429) means "none" and deletes the saved token; network errors, 5xx,
 408 and 429 mean "unreachable" and keep it. Mid-session, `authed()` refreshes on a 401 and only
 dispatches `EXPIRED` when the server rejects the refresh. If the saved token changed while the
-refresh was in flight (another tab rotated it), `restore()` retries once with the new one, and it
-only ever deletes the token that was rejected.
+refresh was in flight (another tab rotated it), it tries again with the new one (up to 5 tokens), and it
+only ever deletes the token that was rejected. After 20 s without an answer, reads and the
+app start get `unreachable`, while changes keep waiting. The refresh stays the only one in flight and its late answer is saved, because the
+server has usually rotated the token by then. It is cancelled only after 150 s of a working connection.
 
 ### Paged list
 ```

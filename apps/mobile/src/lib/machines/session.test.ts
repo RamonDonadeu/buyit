@@ -19,6 +19,18 @@ describe('session machine', () => {
     expect(run([{ type: 'RETRY' }, { type: 'RESTORED', user }], offline)).toEqual({ status: 'signedIn', user });
   });
 
+  it('goes on by itself when a slow answer arrives on the offline screen', () => {
+    const offline: SessionState = { status: 'unreachable' };
+    expect(run([restoreEvent({ kind: 'restored', user })], offline)).toEqual({ status: 'signedIn', user });
+    expect(run([restoreEvent({ kind: 'none' })], offline)).toEqual({ status: 'signedOut' });
+    expect(run([restoreEvent({ kind: 'unreachable' })], offline)).toEqual(offline);
+  });
+
+  it('ignores a late answer after leaving the offline screen', () => {
+    const left = run([{ type: 'UNREACHABLE' }, { type: 'SIGNED_OUT' }]);
+    expect(run([restoreEvent({ kind: 'restored', user })], left)).toBe(left);
+  });
+
   it('lets the user leave the offline screen to use another account', () => {
     expect(run([{ type: 'UNREACHABLE' }, { type: 'SIGNED_OUT' }])).toEqual({ status: 'signedOut' });
   });
