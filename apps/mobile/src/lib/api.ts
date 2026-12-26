@@ -331,6 +331,14 @@ export const api = {
     return Promise.race([api.refresh(), wait(REFRESH_LIMIT_MS).then((): RestoreResult => ({ kind: 'unreachable' }))]);
   },
 
+  /**
+   * Whether the server has confirmed the session, asking only if it has not yet: right after a refresh
+   * ends, the screens may still show the session as unconfirmed.
+   */
+  async confirmed(): Promise<boolean> {
+    return accessToken !== null || (await api.restore()).kind !== 'unreachable';
+  },
+
   /** The last known user of the saved session, to open before the server confirms it. */
   async keptUser(): Promise<User | null> {
     const user = await readKeptUser(await storage.get(REFRESH_KEY));

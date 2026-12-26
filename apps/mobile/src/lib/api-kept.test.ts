@@ -74,6 +74,14 @@ describe('opening with the kept user', () => {
     expect(await (await open()).api.keptUser()).toEqual(ana);
   });
 
+  it('does not refresh again to confirm a session that was just confirmed', async () => {
+    const app = await openAsAna();
+    answer = () => session(2);
+    expect(await app.api.confirmed()).toBe(true);
+    expect(await app.api.confirmed()).toBe(true);
+    expect(refreshes()).toHaveLength(1);
+  });
+
   it('keeps everything while offline', async () => {
     const app = await openAsAna();
     const expired = vi.fn();

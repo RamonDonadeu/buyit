@@ -196,7 +196,7 @@ export function ListStoreProvider({ children }: { children: ReactNode }) {
     () =>
       createPoller(
         async () => {
-          if ((await api.restore()).kind === 'unreachable') throw new ApiError('network_error', 0);
+          if (!(await api.confirmed())) throw new ApiError('network_error', 0);
         },
         CONFIRM_SESSION_MS,
         () => {
