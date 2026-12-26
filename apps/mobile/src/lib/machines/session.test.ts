@@ -42,6 +42,42 @@ describe('session machine', () => {
     expect(sessionReducer(signedIn, { type: 'SIGNED_OUT' })).toEqual({ status: 'signedOut' });
   });
 
+  it('takes a late answer on the offline screen', () => {
+    expect(run([{ type: 'UNREACHABLE' }, { type: 'RESTORED', user }])).toEqual({ status: 'signedIn', user });
+    expect(run([{ type: 'UNREACHABLE' }, { type: 'EXPIRED' }])).toEqual({ status: 'signedOut' });
+  });
+
+  it('opens with the kept user and waits for the server to confirm the session', () => {
+    const resumed = run([{ type: 'KEPT', user }]);
+    expect(resumed).toEqual({ status: 'resumed', user });
+    const renamed = { ...user, name: 'Ana B.' };
+    expect(sessionReducer(resumed, { type: 'RESTORED', user: renamed })).toEqual({ status: 'signedIn', user: renamed });
+  });
+
+  it('still ends at login when the kept session turns out to be over', () => {
+    for (const type of ['NO_SESSION', 'EXPIRED', 'SIGNED_OUT'] as const) {
+      expect(run([{ type: 'KEPT', user }, { type }])).toEqual({ status: 'signedOut' });
+    }
+  });
+
+  it('stays open offline with the kept user', () => {
+    const offline = run([{ type: 'KEPT', user }, { type: 'UNREACHABLE' }]);
+    expect(offline).toEqual({ status: 'resumed', user });
+    expect(sessionReducer(offline, { type: 'RESTORED', user })).toEqual({ status: 'signedIn', user });
+  });
+
+  it('never puts the kept user over a later state', () => {
+    const other = { ...user, id: 'u2' };
+    for (const state of [{ status: 'signedOut' }, { status: 'signedIn', user: other }] as SessionState[]) {
+      expect(sessionReducer(state, { type: 'KEPT', user })).toBe(state);
+    }
+  });
+
+  it('switches to the other account when the saved session is now theirs', () => {
+    const other = { ...user, id: 'u2' };
+    expect(run([{ type: 'RESTORED', user }, { type: 'RESTORED', user: other }])).toEqual({ status: 'signedIn', user: other });
+  });
+
   it('ignores events that do not apply to the current state', () => {
     const signedIn: SessionState = { status: 'signedIn', user };
     expect(sessionReducer(signedIn, { type: 'RESTORED', user })).toBe(signedIn);

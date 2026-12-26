@@ -4,6 +4,7 @@ import { Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useKeyboardOpen } from '@/lib/keyboard';
 import { useListStore } from '@/lib/list-store';
+import { isKnown } from '@/lib/machines/list-load';
 import { AppHeader } from '@/ui/app-header';
 import { colors, fonts, TAB_BAR_HEIGHT } from '@/ui/theme';
 
@@ -15,7 +16,7 @@ const icon =
   );
 
 function TabsNav() {
-  const { items, activeName } = useListStore();
+  const { items, itemsStatus, activeName } = useListStore();
   const toBuy = items.filter((i) => !i.checked).length;
   const typing = useKeyboardOpen();
   const insets = useSafeAreaInsets();
@@ -47,7 +48,7 @@ function TabsNav() {
           title: 'Lista',
           header: () => <AppHeader subtitle={activeName || 'Tu lista de la compra'} />,
           tabBarIcon: icon('cart', 'cart-outline'),
-          tabBarBadge: toBuy > 0 ? toBuy : undefined,
+          tabBarBadge: toBuy > 0 && isKnown(itemsStatus) ? toBuy : undefined,
         }}
       />
       <Tabs.Screen

@@ -6,11 +6,13 @@ import { ActivityIndicator, Animated, Platform, Pressable, ScrollView, SectionLi
 import type { ListItem } from '@/lib/api';
 import { keepKeyboard, useKeyboardOpen } from '@/lib/keyboard';
 import { useListStore } from '@/lib/list-store';
+import { isKnown } from '@/lib/machines/list-load';
 import { useSettings } from '@/lib/settings';
 import { ConfirmDialog } from '@/ui/confirm-dialog';
 import { EmptyState } from '@/ui/empty-state';
 import { RetryButton } from '@/ui/retry-button';
 import { QtyStepper, tap } from '@/ui/qty-stepper';
+import { StaleNotice } from '@/ui/stale-notice';
 import { Txt } from '@/ui/text';
 import { TextField } from '@/ui/text-field';
 import { colors, euro, fonts, radius, shadow } from '@/ui/theme';
@@ -26,11 +28,13 @@ type ListDialog =
 export default function ListaScreen() {
   const router = useRouter();
   const store = useListStore();
-  const { items, lists, activeId, status } = store;
+  const { items, lists, activeId, status, itemsStatus } = store;
   const [quick, setQuick] = useState('');
   const [newName, setNewName] = useState<string | null>(null);
   // At most one confirmation is open at a time.
   const [dialog, setDialog] = useState<ListDialog>({ kind: 'none' });
+  // Offline or not, a list whose items are not all here must not pass for the whole one.
+  const partial = !isKnown(itemsStatus);
   const closeDialog = () => setDialog({ kind: 'none' });
   const { settings, setSetting } = useSettings();
   const typing = useKeyboardOpen();
@@ -42,6 +46,7 @@ export default function ListaScreen() {
     else store.clearChecked();
   };
   const askBulk = (action: 'restore' | 'clear') => {
+    if (!store.canActOnAll()) return;
     const ask = action === 'restore' ? settings.confirmUncheckAll : settings.confirmClearCart;
     if (ask) setDialog({ kind: 'bulk', action });
     else runBulk(action);
@@ -77,9 +82,10 @@ export default function ListaScreen() {
     );
   }
 
+  const count = (title: string, rows: ListItem[]) => (partial ? title : `${title} · ${rows.length}`);
   const sections = [
-    ...(toBuy.length ? [{ key: 'buy', title: `Por comprar · ${toBuy.length}`, data: toBuy }] : []),
-    ...(inCart.length ? [{ key: 'cart', title: `En el carrito · ${inCart.length}`, data: inCart }] : []),
+    ...(toBuy.length ? [{ key: 'buy', title: count('Por comprar', toBuy), data: toBuy }] : []),
+    ...(inCart.length ? [{ key: 'cart', title: count('En el carrito', inCart), data: inCart }] : []),
   ];
 
   return (
@@ -134,7 +140,7 @@ export default function ListaScreen() {
                 <Txt style={[styles.listChipText, active && { color: colors.white }]}>{l.name}</Txt>
                 {active && (
                   <Pressable
-                    onPress={() => setDialog({ kind: 'deleteList', id: l.id, name: l.name })}
+                    onPress={() => store.canActOnAll() && setDialog({ kind: 'deleteList', id: l.id, name: l.name })}
                     hitSlop={8}
                     style={styles.chipDelete}
                     accessibilityLabel={`Eliminar la lista ${l.name}`}
@@ -193,6 +199,7 @@ export default function ListaScreen() {
             <Ionicons name="search" size={20} color={colors.primary} />
           </Pressable>
         </View>
+        <StaleNotice />
       </View>
 
       <SectionList
@@ -227,17 +234,40 @@ export default function ListaScreen() {
           </View>
         )}
         renderItem={({ item }) => <Row item={item} onToggle={store.toggle} onQty={store.setQty} />}
+        ListFooterComponent={
+          partial && items.length > 0 ? (
+            itemsStatus === 'loading' ? (
+              <ActivityIndicator color={colors.primary} style={{ marginTop: 24 }} />
+            ) : (
+              <EmptyState
+                icon="cloud-offline-outline"
+                title="Faltan productos por cargar"
+                text="Arriba solo ves lo que acabas de añadir. Revisa tu conexión e inténtalo de nuevo."
+              >
+                <RetryButton onPress={store.retryLoad} />
+              </EmptyState>
+            )
+          ) : undefined
+        }
         ListEmptyComponent={
-          <EmptyState icon="cart-outline" title="Tu lista está vacía" text="Busca productos de tu supermercado o añade cualquier cosa arriba.">
-            <Pressable onPress={() => router.navigate('/buscar' as Href)} style={styles.cta}>
-              <Ionicons name="search" size={18} color={colors.white} />
-              <Txt style={styles.ctaText}>Buscar productos</Txt>
-            </Pressable>
-          </EmptyState>
+          itemsStatus === 'loading' ? (
+            <ActivityIndicator color={colors.primary} style={{ marginTop: 48 }} />
+          ) : itemsStatus === 'failed' ? (
+            <EmptyState icon="cloud-offline-outline" title="No se pudo cargar esta lista" text="Revisa tu conexión e inténtalo de nuevo.">
+              <RetryButton onPress={store.retryLoad} />
+            </EmptyState>
+          ) : (
+            <EmptyState icon="cart-outline" title="Tu lista está vacía" text="Busca productos de tu supermercado o añade cualquier cosa arriba.">
+              <Pressable onPress={() => router.navigate('/buscar' as Href)} style={styles.cta}>
+                <Ionicons name="search" size={18} color={colors.white} />
+                <Txt style={styles.ctaText}>Buscar productos</Txt>
+              </Pressable>
+            </EmptyState>
+          )
         }
       />
 
-      {items.length > 0 && !typing && (
+      {items.length > 0 && !partial && !typing && (
         <View style={styles.footer}>
           <View>
             <Txt variant="caption">Por comprar</Txt>
