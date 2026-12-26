@@ -19,9 +19,16 @@ describe('session machine', () => {
     expect(run([{ type: 'RETRY' }, { type: 'RESTORED', user }], offline)).toEqual({ status: 'signedIn', user });
   });
 
-  it('takes a late answer on the offline screen', () => {
-    expect(run([{ type: 'UNREACHABLE' }, { type: 'RESTORED', user }])).toEqual({ status: 'signedIn', user });
-    expect(run([{ type: 'UNREACHABLE' }, { type: 'EXPIRED' }])).toEqual({ status: 'signedOut' });
+  it('goes on by itself when a slow answer arrives on the offline screen', () => {
+    const offline: SessionState = { status: 'unreachable' };
+    expect(run([restoreEvent({ kind: 'restored', user })], offline)).toEqual({ status: 'signedIn', user });
+    expect(run([restoreEvent({ kind: 'none' })], offline)).toEqual({ status: 'signedOut' });
+    expect(run([restoreEvent({ kind: 'unreachable' })], offline)).toEqual(offline);
+  });
+
+  it('ignores a late answer after leaving the offline screen', () => {
+    const left = run([{ type: 'UNREACHABLE' }, { type: 'SIGNED_OUT' }]);
+    expect(run([restoreEvent({ kind: 'restored', user })], left)).toBe(left);
   });
 
   it('lets the user leave the offline screen to use another account', () => {
@@ -33,6 +40,11 @@ describe('session machine', () => {
     expect(signedIn).toEqual({ status: 'signedIn', user });
     expect(sessionReducer(signedIn, { type: 'EXPIRED' })).toEqual({ status: 'signedOut' });
     expect(sessionReducer(signedIn, { type: 'SIGNED_OUT' })).toEqual({ status: 'signedOut' });
+  });
+
+  it('takes a late answer on the offline screen', () => {
+    expect(run([{ type: 'UNREACHABLE' }, { type: 'RESTORED', user }])).toEqual({ status: 'signedIn', user });
+    expect(run([{ type: 'UNREACHABLE' }, { type: 'EXPIRED' }])).toEqual({ status: 'signedOut' });
   });
 
   it('opens with the kept user and waits for the server to confirm the session', () => {

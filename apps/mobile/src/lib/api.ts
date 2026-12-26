@@ -128,21 +128,18 @@ export class ApiError extends Error {
 }
 
 const REFRESH_KEY = 'refreshToken';
-// How long a read, or opening the app, waits for the refresh it needs. The refresh itself goes on: its answer has the
-// only token that is still good once the API's grace for the old one (60 s) is over.
-const REFRESH_WAIT_MS = 15000;
-// A connection that died never answers. Longer than that grace and than the proxy's 60 s limit, so
-// what is dropped is a dead connection and not a slow answer.
-const REFRESH_LIMIT_MS = 90000;
-// How often a refresh that is out looks for a newer token saved by another tab, and how many tokens
-// it tries in all.
-const REFRESH_CHECK_MS = 5000;
-const REFRESH_MAX_TRIES = 3;
+/** How long reads and the app start wait for a refresh. It goes on: its answer holds the only valid token. */
+const REFRESH_LIMIT_MS = 20_000;
+/** A refresh is lost once the server has answered this many checks, one every 10 s, and never the refresh. */
+const REFRESH_LOST_AFTER_CHECKS = 15;
+const REFRESH_CHECK_MS = 10_000;
+/** Tokens tried in one refresh while other tabs keep saving newer ones. */
+const REFRESH_MAX_TRIES = 5;
 let accessToken: string | null = null;
 // Whose session this is, from the first moment the user is on screen.
 let accountId: string | null = null;
 
-/** Told what the server said about the session, every time it is refreshed. */
+/** Told what the server said about the session, every time a refresh ends, however late. */
 interface SessionListener {
   expired: () => void;
   restored: (user: User) => void;
@@ -158,33 +155,30 @@ export const setSessionListener = (l: SessionListener | null) => {
  */
 export type RestoreResult = { kind: 'restored'; session: Session } | { kind: 'none' } | { kind: 'unreachable' };
 
-// Share one in-flight refresh between everyone who needs it (refresh tokens are single-use).
+// The one refresh in flight (refresh tokens are single-use). It can outlive the callers that asked for it.
 let refreshing: Promise<RestoreResult> | null = null;
-// Counts sign outs, so a refresh that was in flight does not bring the session back.
-let signOuts = 0;
 
 /**
  * Authenticated request: on 401, or with no access token yet (the app opened with the kept user), it
- * refreshes the session once and then sends it. A read gives up on a slow refresh; a change waits for
- * it to end, because failing would undo on screen something the user did.
+ * refreshes the session once and then sends it.
  * Only a refresh the server rejects ends the session; a network failure just fails this request.
  */
-async function authed<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function authed<T>(path: string, init: RequestInit = {}, slot?: string): Promise<T> {
   const account = accountId;
-  if (accessToken) {
+  if (accessToken || !account) {
     try {
-      return await request<T>(path, init, true);
+      return await request<T>(path, init, true, slot);
     } catch (e) {
       if (!(e instanceof ApiError && e.status === 401)) throw e;
     }
   }
-  const isRead = !init.method || init.method === 'GET';
-  const result = await (isRead ? api.restore() : sharedRefresh());
+  // A change waits for as long as it takes: giving up would undo it on screen.
+  const result = await (init.method ? api.refresh() : api.restore());
   if (result.kind === 'unreachable') throw new ApiError('network_error', 0);
   if (result.kind === 'none') throw new ApiError('unauthorized', 401);
   // Another tab changed the account: what the previous one asked for must not be done as this one.
   if (account && account !== result.session.user.id) throw new ApiError('account_changed', 401);
-  return request<T>(path, init, true);
+  return request<T>(path, init, true, slot);
 }
 
 const json = (body: unknown) => JSON.stringify(body);
@@ -193,10 +187,20 @@ const json = (body: unknown) => JSON.stringify(body);
 // back stale. Not on native: React Native's fetch polyfill rewrites the URL for "no-store".
 const NO_HTTP_CACHE: RequestInit = Platform.OS === 'web' ? { cache: 'no-store' } : {};
 
-async function request<T>(path: string, init: RequestInit = {}, auth = false): Promise<T> {
+/**
+ * Last full answer of each polled endpoint. When the server says it has not changed (304) the same
+ * object comes back, so nothing is downloaded and React sees equal state and skips the render.
+ */
+const lastAnswers = new Map<string, { path: string; etag: string; body: unknown }>();
+
+async function request<T>(path: string, init: RequestInit = {}, auth = false, slot?: string): Promise<T> {
+  const answer = slot === undefined ? undefined : lastAnswers.get(slot);
+  const known = answer?.path === path ? answer : undefined;
+  const account = accountId;
   // Only declare JSON when there is a body: an empty JSON body is rejected by the server.
   const headers: Record<string, string> = {
     ...(init.body ? { 'content-type': 'application/json' } : {}),
+    ...(known ? { 'if-none-match': known.etag } : {}),
     ...(init.headers as Record<string, string> | undefined),
   };
   if (auth && accessToken) headers.authorization = `Bearer ${accessToken}`;
@@ -207,12 +211,21 @@ async function request<T>(path: string, init: RequestInit = {}, auth = false): P
     throw new ApiError('network_error', 0);
   }
   if (res.status === 204) return undefined as T;
-  const body = await res.json().catch(() => ({}));
+  if (res.status === 304 && known) return known.body as T;
+  const body = await res.json().catch(() => {
+    // Cut off halfway (dropped connection, cancelled poll): not an empty answer.
+    if (res.ok) throw new ApiError('network_error', 0);
+    return {};
+  });
   if (!res.ok) throw new ApiError(body.error ?? 'unknown_error', res.status);
+  const etag = res.headers.get('etag');
+  // Not if it arrives after signing out or changing account.
+  if (slot !== undefined && etag && account === accountId) lastAnswers.set(slot, { path, etag, body });
   return body as T;
 }
 
 async function persist(session: Session): Promise<Session> {
+  if (accountId !== session.user.id) lastAnswers.clear();
   accessToken = session.accessToken;
   accountId = session.user.id;
   await storage.set(REFRESH_KEY, session.refreshToken).catch(async () => {
@@ -224,78 +237,65 @@ async function persist(session: Session): Promise<Session> {
   return session;
 }
 
-/** The refresh in flight, or a new one: never two at once. Tells the listener how it ended. */
-function sharedRefresh(): Promise<RestoreResult> {
-  refreshing ??= refreshSession()
-    .then((result) => {
-      if (result.kind === 'restored') listener?.restored(result.session.user);
-      if (result.kind === 'none') listener?.expired();
-      return result;
-    })
-    .finally(() => {
-      refreshing = null;
-    });
-  return refreshing;
+const wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
+
+/**
+ * Cancels a refresh that will never be answered, so that a new one can start. The proxy ends a request
+ * after 60 s, so an answer missing after 150 s of a working connection is not coming. Time offline or
+ * asleep does not count: an answer may still be on its way then, and cancelling would throw it away.
+ * It is also cancelled when another tab saves a newer token, which is the good one from then on.
+ */
+async function cancelWhenLost(refresh: AbortController, refreshToken: string) {
+  for (let checks = 0; checks < REFRESH_LOST_AFTER_CHECKS; ) {
+    await wait(REFRESH_CHECK_MS);
+    if (refresh.signal.aborted) return;
+    if (await savedNewer(refreshToken)) break;
+    const check = new AbortController();
+    const limit = setTimeout(() => check.abort(), REFRESH_CHECK_MS);
+    await request('/health', { signal: check.signal }).then(() => checks++, () => {});
+    clearTimeout(limit);
+  }
+  refresh.abort();
 }
 
+/** Another tab saved a different token, by refreshing the session or by signing in. */
+const savedNewer = async (sent: string) => refreshRejected(sent, await storage.get(REFRESH_KEY)) === 'retry';
+
 async function refreshSession(tries = 1): Promise<RestoreResult> {
-  const startedAt = signOuts;
+  const tryNewer = (): RestoreResult | Promise<RestoreResult> =>
+    tries < REFRESH_MAX_TRIES ? refreshSession(tries + 1) : { kind: 'unreachable' };
   const refreshToken = await storage.get(REFRESH_KEY);
   if (!refreshToken) {
     await forgetKept();
     return { kind: 'none' };
   }
-  const abort = new AbortController();
-  const timer = setTimeout(() => abort.abort(), REFRESH_LIMIT_MS);
-  // Another tab may have saved a newer token while this one waits: that one is good now.
-  const canRetry = async () => {
-    if (startedAt !== signOuts || tries >= REFRESH_MAX_TRIES) return false;
-    return refreshRejected(refreshToken, await storage.get(REFRESH_KEY)) === 'retry';
-  };
-  const check = setInterval(async () => {
-    if (await canRetry()) abort.abort();
-  }, REFRESH_CHECK_MS);
+  const call = new AbortController();
+  cancelWhenLost(call, refreshToken);
   try {
     const session = await request<Session>('/auth/refresh', {
       method: 'POST',
       body: JSON.stringify({ refreshToken }),
-      signal: abort.signal,
+      signal: call.signal,
     });
-    // The connection dropped halfway through the answer.
-    if (!session.refreshToken) throw new ApiError('network_error', 0);
-    if (startedAt !== signOuts) {
-      revoke(session.refreshToken);
-      return { kind: 'unreachable' };
-    }
-    // Another tab signed out, or into another account, while this was on its way: that wins.
     const stored = await storage.get(REFRESH_KEY);
-    const owner = await readKeptUser(stored);
-    if (!stored || (owner && owner.id !== session.user.id)) {
-      revoke(session.refreshToken);
-      return (await canRetry()) ? refreshSession(tries + 1) : { kind: 'none' };
-    }
-    return { kind: 'restored', session: await persist(session) };
+    if (stored === refreshToken) return { kind: 'restored', session: await persist(session) };
+    // Signed out meanwhile, here or in another tab, or a newer token was saved, maybe of another
+    // account: this answer is void, and its token must not stay valid.
+    revoke(session.refreshToken);
+    return stored ? tryNewer() : { kind: 'none' };
   } catch (e) {
-    // Signed out here meanwhile: whatever it says is about a session that is already over.
-    if (startedAt !== signOuts) return { kind: 'unreachable' };
-    if (await canRetry()) return refreshSession(tries + 1);
+    if (await savedNewer(refreshToken)) return tryNewer();
     // The server said no (expired, revoked, malformed): the session is over, drop the token.
     // 408/429 are "try again later", like a network failure.
     if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429) {
-      const stored = await storage.get(REFRESH_KEY);
-      // Never delete a newer token another tab saved: only the one that was rejected.
-      if (stored === refreshToken) {
-        await storage.remove(REFRESH_KEY);
-        await forgetKept();
-      }
-      // A newer token is saved, so the session is not over: the next request tries it.
-      return { kind: stored && stored !== refreshToken ? 'unreachable' : 'none' };
+      await storage.remove(REFRESH_KEY);
+      await forgetKept();
+      return { kind: 'none' };
     }
     // Network failure, 5xx, rate limit…: we just couldn't ask. Keep the token.
     return { kind: 'unreachable' };
   } finally {
-    clearTimeout(timer);
-    clearInterval(check);
+    call.abort(); // ends the checks
   }
 }
 
@@ -312,13 +312,23 @@ export const api = {
   google: (idToken: string) =>
     request<Session>('/auth/google', { method: 'POST', body: JSON.stringify({ idToken }) }).then(persist),
 
-  /** Resumes the session from the stored refresh token, or says "unreachable" if it takes too long. */
-  async restore(): Promise<RestoreResult> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<RestoreResult>((resolve) => {
-      timer = setTimeout(() => resolve({ kind: 'unreachable' }), REFRESH_WAIT_MS);
-    });
-    return Promise.race([sharedRefresh(), late]).finally(() => clearTimeout(timer));
+  /** Resumes the session from the stored refresh token, joining the refresh in flight if there is one. */
+  refresh(): Promise<RestoreResult> {
+    refreshing ??= refreshSession()
+      .then((result) => {
+        if (result.kind === 'restored') listener?.restored(result.session.user);
+        if (result.kind === 'none') listener?.expired();
+        return result;
+      })
+      .finally(() => {
+        refreshing = null;
+      });
+    return refreshing;
+  },
+
+  /** Same, but "unreachable" after a while. The refresh goes on and its answer still counts. */
+  restore(): Promise<RestoreResult> {
+    return Promise.race([api.refresh(), wait(REFRESH_LIMIT_MS).then((): RestoreResult => ({ kind: 'unreachable' }))]);
   },
 
   /** The last known user of the saved session, to open before the server confirms it. */
@@ -382,10 +392,10 @@ export const api = {
   setMenuDiners: (householdId: string, b: { date: string; meal: Meal; diners: number | null }) =>
     authed<void>(`/households/${householdId}/menu/diners`, { method: 'PUT', body: json(b) }),
 
-  lists: () => authed<ListSummary[]>('/lists'),
+  lists: (signal?: AbortSignal) => authed<ListSummary[]>('/lists', { signal }, 'lists'),
   createList: (householdId: string, name: string) =>
     authed<{ id: string }>('/lists', { method: 'POST', body: json({ householdId, name }) }),
-  list: (id: string) => authed<ListDetail>(`/lists/${id}`),
+  list: (id: string, signal?: AbortSignal) => authed<ListDetail>(`/lists/${id}`, { signal }, 'list'),
   deleteList: (id: string) => authed<void>(`/lists/${id}`, { method: 'DELETE' }),
   addItem: (listId: string, b: { productId?: string; name?: string; quantity?: number }) =>
     authed<{ id: string }>(`/lists/${listId}/items`, { method: 'POST', body: json(b) }),
@@ -417,9 +427,9 @@ export const api = {
 
   async logout(): Promise<void> {
     const refreshToken = await storage.get(REFRESH_KEY);
-    signOuts++;
     accessToken = null;
     accountId = null;
+    lastAnswers.clear();
     await storage.remove(REFRESH_KEY);
     await forgetKept();
     // Not awaited: with no network the user must still get out at once.

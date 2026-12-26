@@ -1,17 +1,19 @@
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::header::CONTENT_TYPE;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::households::is_member;
 use crate::auth::MaybeUser;
 use crate::error::{ApiError, ApiResult};
-use crate::http::{iso, no_content, AppState, JsonBody};
+use crate::http::{etag, iso, no_content, AppState, JsonBody};
 use crate::numfmt::to_fixed;
 use crate::validate::{path_uuid, Fields, Str};
 
@@ -108,27 +110,56 @@ async fn accessible_item(db: &PgPool, user_id: Uuid, item_id: Uuid) -> ApiResult
     row.ok_or_else(ApiError::not_found)
 }
 
-async fn items_of(db: &PgPool, list_id: Uuid) -> ApiResult<Vec<Item>> {
-    type Row = (Uuid, String, i32, bool, Option<Uuid>, Option<String>, Option<String>, Option<String>, Option<String>);
-    let rows: Vec<Row> = sqlx::query_as(
-        "select i.id, i.name, i.quantity, i.checked, i.product_id, p.thumbnail, p.packaging, p.price::text, p.store_id
-         from list_items i left join products p on p.id = i.product_id
-         where i.list_id = $1
-         order by i.checked asc, i.created_at desc",
-    )
+/// Everything the items of a list are built from. The digest covers each of these columns, so a column
+/// added here changes the validator too. `offset 0` keeps the planner from reading the whole catalog
+/// to join a long list.
+const ITEM_SOURCE: &str = "select i.id, i.name, i.quantity, i.checked, i.created_at, i.product_id, p.*
+     from list_items i
+     left join lateral (select p.thumbnail, p.packaging, p.price::text, p.store_id
+                        from products p where p.id = i.product_id offset 0) p on true
+     where i.list_id = $1";
+
+/// Hashing the records as they are takes half the time of building their text for md5. The outer hash is
+/// needed: record hashes are linear, so without it a value swapped between two rows would cancel out.
+const ITEMS_DIGEST: &str = "select coalesce(sum(hashint8extended(hash_record_extended(r, 0), 0))::text, '') from";
+
+async fn items_digest(db: &PgPool, list_id: Uuid) -> ApiResult<String> {
+    Ok(sqlx::query_scalar(&format!("{ITEMS_DIGEST} ({ITEM_SOURCE}) r")).bind(list_id).fetch_one(db).await?)
+}
+
+/// The items and their digest, read by one statement so both describe the same moment.
+async fn items_of(db: &PgPool, list_id: Uuid) -> ApiResult<(Vec<Item>, String)> {
+    type Row =
+        (Uuid, String, i32, bool, Option<Uuid>, Option<String>, Option<String>, Option<String>, Option<String>, String);
+    let rows: Vec<Row> = sqlx::query_as(&format!(
+        "with r as materialized ({ITEM_SOURCE})
+         select id, name, quantity, checked, product_id, thumbnail, packaging, price, store_id, ({ITEMS_DIGEST} r)
+         from r order by checked asc, created_at desc"
+    ))
     .bind(list_id)
     .fetch_all(db)
     .await?;
-    Ok(rows
+    let digest = rows.first().map(|r| r.9.clone()).unwrap_or_default();
+    let items = rows
         .into_iter()
-        .map(|(id, name, quantity, checked, product_id, thumbnail, packaging, price, store_id)| Item {
+        .map(|(id, name, quantity, checked, product_id, thumbnail, packaging, price, store_id, _)| Item {
             id,
             name,
             quantity,
             checked,
             product: product_id.map(|pid| ItemProduct { id: pid, thumbnail, packaging, price, store_id }),
         })
-        .collect())
+        .collect();
+    Ok((items, digest))
+}
+
+fn list_etag(list: &AccessibleList, items_digest: &str) -> String {
+    let mut hash = Sha256::new();
+    for part in [list.id.to_string().as_str(), &list.household_id.to_string(), items_digest, &list.name] {
+        hash.update(part);
+        hash.update([0]);
+    }
+    etag::weak(hash)
 }
 
 fn estimated_total(items: &[Item]) -> String {
@@ -139,7 +170,7 @@ fn estimated_total(items: &[Item]) -> String {
     to_fixed(total, 2)
 }
 
-pub async fn list(State(s): State<AppState>, user: MaybeUser) -> ApiResult<Json<Vec<ListSummary>>> {
+pub async fn list(State(s): State<AppState>, user: MaybeUser, headers: HeaderMap) -> ApiResult<Response> {
     let uid = user.require()?;
     let rows = sqlx::query_as::<_, ListSummary>(
         "select l.id, l.name, l.household_id, l.created_at,
@@ -152,7 +183,13 @@ pub async fn list(State(s): State<AppState>, user: MaybeUser) -> ApiResult<Json<
     .bind(uid)
     .fetch_all(&s.db)
     .await?;
-    Ok(Json(rows))
+    // Counting the items is the whole cost, and the validator would need the counts as well: hash the body.
+    let body = serde_json::to_vec(&rows).map_err(anyhow::Error::from)?;
+    let tag = etag::weak(Sha256::new().chain_update(&body));
+    if etag::matches(&headers, &tag) {
+        return Ok(etag::not_modified(&tag));
+    }
+    Ok(etag::tagged(([(CONTENT_TYPE, "application/json")], body), &tag))
 }
 
 pub async fn create(State(s): State<AppState>, user: MaybeUser, JsonBody(body): JsonBody) -> ApiResult<Response> {
@@ -178,19 +215,30 @@ pub async fn create(State(s): State<AppState>, user: MaybeUser, JsonBody(body): 
     Ok((StatusCode::CREATED, Json(list)).into_response())
 }
 
-pub async fn detail(State(s): State<AppState>, user: MaybeUser, Path(id): Path<String>) -> ApiResult<Response> {
+pub async fn detail(
+    State(s): State<AppState>,
+    user: MaybeUser,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
     let uid = user.require()?;
     let list = accessible_list(&s.db, uid, path_uuid("id", &id)?).await?;
-    let items = items_of(&s.db, list.id).await?;
+    if etag::is_conditional(&headers) {
+        let tag = list_etag(&list, &items_digest(&s.db, list.id).await?);
+        if etag::matches(&headers, &tag) {
+            return Ok(etag::not_modified(&tag));
+        }
+    }
+    let (items, digest) = items_of(&s.db, list.id).await?;
     let total = estimated_total(&items);
-    Ok(Json(json!({
+    let body = Json(json!({
         "id": list.id,
         "name": list.name,
         "householdId": list.household_id,
         "items": items,
         "estimatedTotal": total,
-    }))
-    .into_response())
+    }));
+    Ok(etag::tagged(body, &list_etag(&list, &digest)))
 }
 
 pub async fn rename(

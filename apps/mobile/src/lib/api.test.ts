@@ -1,345 +1,228 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createEditQueue } from './machines/edit-queue';
 
 vi.mock('react-native', () => ({ Platform: { OS: 'web' } }));
-vi.mock('expo-secure-store', () => ({}));
+const saved = vi.hoisted(() => new Map<string, string>());
+vi.mock('./storage', () => ({
+  storage: {
+    get: async (k: string) => saved.get(k) ?? null,
+    set: async (k: string, v: string) => void saved.set(k, v),
+    remove: async (k: string) => void saved.delete(k),
+  },
+}));
 
-const ana = { id: 'u1', email: 'ana@b.c', name: 'Ana', avatarUrl: null, plan: 'free' };
-const leo = { ...ana, id: 'u2', name: 'Leo' };
-const list = { id: 'l1', name: 'Mi compra', householdId: 'h1', itemCount: 0, checkedCount: 0 };
-const kept = { lists: [list], listId: 'l1', items: [] };
+const fetchMock = vi.fn<typeof fetch>();
+vi.stubGlobal('fetch', fetchMock);
 
-let saved: Map<string, string>;
-let full: (key: string) => boolean;
-let calls: { path: string; token: string | null; body: { refreshToken?: string } }[];
-let answer: (path: string, body: { refreshToken?: string }) => Promise<Response> | Response;
+const { api } = await import('./api');
 
-const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
-const session = (n: number, user = ana) => reply(200, { user, accessToken: `a${n}`, refreshToken: `r${n}` });
-const refreshes = () => calls.filter((c) => c.path === '/auth/refresh');
+const answer = (body: unknown, etag?: string) =>
+  new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json', ...(etag ? { etag } : {}) } });
+const sentTag = (call: number) => (fetchMock.mock.calls[call][1]?.headers as Record<string, string>)['if-none-match'];
 
-/** A fresh copy of the modules: the app just opened, with whatever is saved on the device. */
-async function open() {
-  vi.resetModules();
-  return { ...(await import('./api')), ...(await import('./kept')) };
-}
-
-/** The device of someone who used the app before: token r1, kept user and list. */
-async function openAsAna() {
-  const app = await open();
-  answer = () => session(1);
-  await app.api.login({ email: '', password: '' });
-  await app.keepList('u1', kept);
-  calls = [];
-  return open();
-}
-
-beforeEach(() => {
-  saved = new Map();
-  full = () => false;
-  calls = [];
-  vi.stubGlobal('localStorage', {
-    getItem: (k: string) => saved.get(k) ?? null,
-    setItem: (k: string, v: string) => {
-      if (full(k)) throw new Error('QuotaExceededError');
-      saved.set(k, v);
-    },
-    removeItem: (k: string) => saved.delete(k),
+describe('conditional polling', () => {
+  beforeEach(async () => {
+    fetchMock.mockReset();
+    await api.logout(); // forgets earlier answers
   });
-  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
-    const path = new URL(url).pathname;
-    const body = init.body ? JSON.parse(init.body as string) : {};
-    calls.push({ path, token: (init.headers as Record<string, string>).authorization ?? null, body });
-    return answer(path, body);
+
+  it('gives back the same object on a 304', async () => {
+    fetchMock.mockResolvedValueOnce(answer({ items: [1] }, 'W/"a"'));
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 304 }));
+    const first = await api.list('1');
+    expect(sentTag(0)).toBeUndefined();
+    expect(await api.list('1')).toBe(first);
+    expect(sentTag(1)).toBe('W/"a"');
+  });
+
+  it('never sends the validator of another list, nor of another endpoint', async () => {
+    fetchMock.mockImplementation(async () => answer({ items: [] }, 'W/"a"'));
+    await api.list('1');
+    await api.list('2');
+    await api.lists();
+    expect([sentTag(1), sentTag(2)]).toEqual([undefined, undefined]);
+  });
+
+  it('works with a server that sends no validator', async () => {
+    fetchMock.mockImplementation(async () => answer({ items: [] }));
+    await api.list('1');
+    await api.list('1');
+    expect(sentTag(1)).toBeUndefined();
+  });
+
+  it('forgets everything on logout', async () => {
+    fetchMock.mockImplementation(async () => answer([], 'W/"a"'));
+    await api.lists();
+    await api.logout();
+    await api.lists();
+    expect(sentTag(1)).toBeUndefined();
+  });
+
+  it('treats a body cut off halfway as a network error and does not remember it', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('{"items":[', { headers: { etag: 'W/"a"' } }));
+    fetchMock.mockResolvedValueOnce(answer({ items: [] }));
+    await expect(api.list('1')).rejects.toMatchObject({ code: 'network_error' });
+    await api.list('1');
+    expect(sentTag(1)).toBeUndefined();
   });
 });
 
-describe('opening with the kept user', () => {
-  it('reads the user and the list without the network', async () => {
-    const app = await openAsAna();
-    expect(await app.api.keptUser()).toEqual(ana);
-    expect(await app.readKeptList('u1')).toMatchObject({ activeId: 'l1', items: [] });
-    expect(calls).toEqual([]);
+describe('slow session refresh', () => {
+  const TOKEN = 'refreshToken';
+  let refreshes: { sent: string; reply: (token: string) => void; reject: () => void }[];
+  let online: boolean;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    refreshes = [];
+    online = true;
+    saved.clear();
+    saved.set(TOKEN, 'old');
+    fetchMock.mockReset();
+    fetchMock.mockImplementation((url, init) => {
+      const path = String(url);
+      return new Promise((resolve, fail) => {
+        init?.signal?.addEventListener('abort', () => fail(new Error('aborted')));
+        if (path.endsWith('/auth/refresh')) {
+          refreshes.push({
+            sent: JSON.parse(String(init?.body)).refreshToken,
+            reply: (t) => resolve(answer({ user: {}, accessToken: `access-${t}`, refreshToken: t })),
+            reject: () => resolve(new Response('{"error":"invalid_token"}', { status: 401 })),
+          });
+        } else if (online) resolve(answer({ ok: true }));
+      });
+    });
+  });
+  afterEach(async () => {
+    refreshes.forEach((r) => r.reject());
+    await vi.advanceTimersByTimeAsync(20_000);
+    vi.useRealTimers();
   });
 
-  it('sends one refresh for everything asked at once, then the requests', async () => {
-    const app = await openAsAna();
-    answer = (path) => (path === '/auth/refresh' ? session(2) : reply(200, []));
-    await Promise.all([app.api.restore(), app.api.lists(), app.api.list('l1'), app.api.favoriteIds()]);
-    expect(refreshes()).toHaveLength(1);
-    expect(calls.slice(1).map((c) => c.token)).toEqual(['Bearer a2', 'Bearer a2', 'Bearer a2']);
-    expect(saved.get('refreshToken')).toBe('r2');
-    expect(await (await open()).api.keptUser()).toEqual(ana);
+  const pass = (seconds: number) => vi.advanceTimersByTimeAsync(seconds * 1000);
+
+  it.each([25, 60])('keeps the session when the answer takes %i s', async (seconds) => {
+    const first = api.restore();
+    await pass(20);
+    expect(await first).toEqual({ kind: 'unreachable' });
+    // Polls go on asking meanwhile: they join the refresh in flight.
+    const second = api.restore();
+    await pass(seconds - 20);
+    expect(refreshes).toHaveLength(1);
+    refreshes[0].reply('new');
+    await pass(20);
+    expect((await second).kind).toBe(seconds === 25 ? 'restored' : 'unreachable');
+    expect(saved.get(TOKEN)).toBe('new');
+    await api.stores();
+    expect((fetchMock.mock.lastCall?.[1]?.headers as Record<string, string>).authorization).toBe('Bearer access-new');
+    api.restore();
+    await pass(0);
+    expect(refreshes.map((r) => r.sent)).toEqual(['old', 'new']);
   });
 
-  it('keeps everything while offline', async () => {
-    const app = await openAsAna();
-    const expired = vi.fn();
-    app.setSessionListener({ expired, restored: vi.fn() });
-    answer = () => Promise.reject(new TypeError('Failed to fetch'));
-    await expect(app.api.lists()).rejects.toMatchObject({ code: 'network_error' });
-    expect(await app.api.restore()).toEqual({ kind: 'unreachable' });
-    expect(expired).not.toHaveBeenCalled();
-    expect([...saved.keys()].sort()).toEqual(['keptList', 'keptUser', 'refreshToken']);
+  it('holds changes during a slow refresh and saves each once, in order', async () => {
+    const received: string[] = [];
+    const plain = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((url, init) => {
+      if (init?.method !== 'PATCH') return plain(url, init);
+      const auth = (init.headers as Record<string, string>).authorization;
+      if (auth !== 'Bearer access-saves') return Promise.resolve(new Response('{"error":"unauthorized"}', { status: 401 }));
+      received.push(String(url).split('/').pop() + String(init.body));
+      return Promise.resolve(answer({ ok: true }));
+    });
+    // The store's queue: each change is sent when the one before it has ended.
+    const first = api.updateItem('a', { checked: true });
+    const second = first.then(() => api.updateItem('b', { quantity: 2 }));
+    const third = second.then(() => api.updateItem('a', { checked: false }));
+    await pass(25);
+    expect(received).toEqual([]);
+    refreshes[0].reply('saves');
+    await pass(0);
+    await third;
+    expect(received).toEqual(['a{"checked":true}', 'b{"quantity":2}', 'a{"checked":false}']);
+    expect(refreshes).toHaveLength(1);
   });
 
-  describe('when the refresh is slow', () => {
-    /** Answers the first refresh after `ms`; the API takes the old token for 60 s after rotating it. */
-    async function slow(ms: number) {
-      const app = await openAsAna();
-      vi.useFakeTimers();
-      const told = { expired: vi.fn(), restored: vi.fn() };
-      app.setSessionListener(told);
-      answer = (path) =>
-        path === '/auth/refresh' ? new Promise((resolve) => setTimeout(() => resolve(session(2)), ms)) : reply(200, []);
-      return { app, told };
+  it('lets a read give up while a change goes on waiting', async () => {
+    fetchMock.mockImplementationOnce(async () => new Response('{"error":"unauthorized"}', { status: 401 }));
+    const read = expect(api.stores()).rejects.toMatchObject({ code: 'network_error' });
+    await pass(20);
+    await read;
+    expect(refreshes).toHaveLength(1);
+  });
+
+  it('starts over when the answer never comes, keeping the token', async () => {
+    api.restore();
+    await pass(149);
+    api.restore();
+    await pass(0);
+    expect(refreshes).toHaveLength(1);
+    await pass(2);
+    expect(saved.get(TOKEN)).toBe('old');
+    const again = api.restore();
+    await pass(0);
+    expect(refreshes).toHaveLength(2);
+    refreshes[1].reply('new');
+    expect((await again).kind).toBe('restored');
+  });
+
+  it('does not count time without network against the refresh', async () => {
+    api.restore();
+    online = false;
+    await pass(1000);
+    online = true;
+    await pass(60);
+    refreshes[0].reply('new');
+    await pass(0);
+    expect(refreshes).toHaveLength(1);
+    expect(saved.get(TOKEN)).toBe('new');
+  });
+
+  it('drops a late answer after a sign out, here or in another tab', async () => {
+    for (const signOut of [() => api.logout(), async () => void saved.delete(TOKEN)]) {
+      refreshes = [];
+      saved.set(TOKEN, 'old');
+      api.restore();
+      await pass(25);
+      await signOut();
+      refreshes[0].reply('new');
+      await pass(0);
+      expect(saved.has(TOKEN)).toBe(false);
+      expect(await api.restore()).toEqual({ kind: 'none' });
     }
-    afterEach(() => vi.useRealTimers());
-
-    it.each([16, 60])('fails the requests after 15 s but still takes an answer of %i s', async (seconds) => {
-      const { app, told } = await slow(seconds * 1000);
-      const first = app.api.lists().catch((e) => e.code);
-      await vi.advanceTimersByTimeAsync(15000);
-      expect(await first).toBe('network_error');
-      // The list keeps asking every few seconds meanwhile: never with a second refresh.
-      for (let t = 15; t < seconds; t += 4) {
-        app.api.lists().catch(() => {});
-        await vi.advanceTimersByTimeAsync(Math.min(4, seconds - t) * 1000);
-      }
-      expect(refreshes()).toHaveLength(1);
-      expect(told.restored).toHaveBeenCalledWith(ana);
-      expect(told.expired).not.toHaveBeenCalled();
-      expect(saved.get('refreshToken')).toBe('r2');
-      expect(await app.api.lists()).toEqual([]);
-      expect(refreshes()).toHaveLength(1);
-    });
-
-    it.each([16, 60])('never fails a change made meanwhile: sent once and in order after %i s', async (seconds) => {
-      const { app, told } = await slow(seconds * 1000);
-      const events = { failed: vi.fn(), drained: vi.fn(), held: vi.fn() };
-      const queue = createEditQueue(events);
-      queue.confirm();
-      queue.add(() => app.api.updateItem('i1', { checked: true }));
-      queue.add(() => app.api.updateItem('i2', { quantity: 3 }));
-      queue.add(() => app.api.deleteItem('i3'));
-      for (let t = 0; t < seconds; t += 4) {
-        app.api.lists().catch(() => {});
-        await vi.advanceTimersByTimeAsync(4000);
-      }
-      await vi.advanceTimersByTimeAsync(1000);
-      expect(calls.filter((c) => c.path.startsWith('/items')).map((c) => c.path)).toEqual(['/items/i1', '/items/i2', '/items/i3']);
-      expect(refreshes()).toHaveLength(1);
-      expect(events.failed).not.toHaveBeenCalled();
-      expect(events.drained).toHaveBeenCalled();
-      expect(told.restored).toHaveBeenCalledWith(ana);
-    });
-
-    it('waits the same when the access token runs out with the app open', async () => {
-      const { app } = await slow(20000);
-      const first = app.api.lists().catch(() => {});
-      await vi.advanceTimersByTimeAsync(20000);
-      await first;
-      const old = answer;
-      let expired = true;
-      answer = (path, body) => (expired && path !== '/auth/refresh' ? reply(401, { error: 'unauthorized' }) : old(path, body));
-      calls = [];
-      const tick = app.api.updateItem('i1', { checked: true });
-      await vi.advanceTimersByTimeAsync(16000);
-      expired = false;
-      await vi.advanceTimersByTimeAsync(4000);
-      await tick;
-      // The first one was turned away (401), so the server applied it once.
-      expect(calls.map((c) => c.path)).toEqual(['/items/i1', '/auth/refresh', '/items/i1']);
-    });
-
-    it('uses the newer token another tab saved instead of waiting or giving up', async () => {
-      const { app, told } = await slow(Infinity);
-      vi.stubGlobal('fetch', (_url: string, init: RequestInit) => {
-        const { refreshToken } = JSON.parse(init.body as string);
-        calls.push({ path: '/auth/refresh', token: null, body: { refreshToken } });
-        if (refreshToken === 'r7') return Promise.resolve(session(8));
-        return new Promise((_, reject) => init.signal?.addEventListener('abort', () => reject(new Error('aborted'))));
-      });
-      const result = app.api.restore();
-      await vi.advanceTimersByTimeAsync(3000);
-      saved.set('refreshToken', 'r7');
-      await vi.advanceTimersByTimeAsync(3000);
-      expect(await result).toMatchObject({ kind: 'restored' });
-      expect(refreshes().map((c) => c.body.refreshToken)).toEqual(['r1', 'r7']);
-      expect(told.expired).not.toHaveBeenCalled();
-      expect(saved.get('refreshToken')).toBe('r8');
-    });
-
-    it('does not follow another tab for ever', async () => {
-      const { app } = await slow(0);
-      let n = 1;
-      vi.stubGlobal('fetch', async () => {
-        n++;
-        saved.set('refreshToken', `other${n}`);
-        throw new TypeError('Failed to fetch');
-      });
-      expect(await app.api.restore()).toEqual({ kind: 'unreachable' });
-      expect(n - 1).toBe(3);
-    });
-
-    it('drops one that never comes and recovers when the network returns', async () => {
-      const { app, told } = await slow(Infinity);
-      vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
-        calls.push({ path: new URL(url).pathname, token: null, body: {} });
-        return new Promise((_, reject) => init.signal?.addEventListener('abort', () => reject(new Error('aborted'))));
-      });
-      const poll = async (seconds: number) => {
-        for (let t = 0; t < seconds; t += 4) {
-          app.api.lists().catch(() => {});
-          await vi.advanceTimersByTimeAsync(4000);
-        }
-      };
-      await poll(84);
-      expect(refreshes()).toHaveLength(1);
-      vi.stubGlobal('fetch', async (url: string) => (url.endsWith('/auth/refresh') ? session(2) : reply(200, [])));
-      await poll(12);
-      expect(told.restored).toHaveBeenCalledWith(ana);
-      expect(told.expired).not.toHaveBeenCalled();
-      expect(saved.get('refreshToken')).toBe('r2');
-    });
-
-    it('does not take a late answer after signing out', async () => {
-      const { app, told } = await slow(30000);
-      app.api.restore();
-      await vi.advanceTimersByTimeAsync(20000);
-      await app.api.logout();
-      await vi.advanceTimersByTimeAsync(20000);
-      expect(saved.size).toBe(0);
-      expect(told.restored).not.toHaveBeenCalled();
-    });
   });
 
-  it('keeps the token when the answer was cut halfway', async () => {
-    const app = await openAsAna();
-    answer = () => new Response('{"user":{"id":', { status: 200 });
-    expect(await app.api.restore()).toEqual({ kind: 'unreachable' });
-    expect(saved.get('refreshToken')).toBe('r1');
-  });
-});
-
-describe('erasing what is kept', () => {
-  it('erases it when the server rejects the session', async () => {
-    const app = await openAsAna();
-    const expired = vi.fn();
-    app.setSessionListener({ expired, restored: vi.fn() });
-    answer = () => reply(401, { error: 'invalid_token' });
-    await expect(app.api.lists()).rejects.toMatchObject({ status: 401 });
-    expect(expired).toHaveBeenCalled();
-    expect(saved.size).toBe(0);
+  it('prefers a newer token saved meanwhile over the late answer', async () => {
+    api.restore();
+    await pass(25);
+    saved.set(TOKEN, 'newer');
+    refreshes[0].reply('new');
+    await pass(0);
+    expect(saved.get(TOKEN)).toBe('newer');
+    expect(refreshes.map((r) => r.sent)).toEqual(['old', 'newer']);
   });
 
-  it('erases it on sign out, and an answer still on its way does not save it again', async () => {
-    const app = await openAsAna();
-    answer = () => new Response(null, { status: 204 });
-    await app.api.logout();
-    await app.keepList('u1', kept);
-    expect(saved.size).toBe(0);
-  });
+  it('follows newer tokens more than once, but not for ever', async () => {
+    const twice = api.refresh();
+    for (const newer of ['t1', 't2']) {
+      await pass(0);
+      saved.set(TOKEN, newer);
+      refreshes.at(-1)!.reply('void');
+    }
+    await pass(0);
+    refreshes[2].reply('good');
+    expect((await twice).kind).toBe('restored');
+    expect(saved.get(TOKEN)).toBe('good');
 
-  it('does not bring the session back when it is refreshed after signing out', async () => {
-    const app = await openAsAna();
-    let arrive = (_: Response) => {};
-    answer = (path) => (path === '/auth/refresh' ? new Promise((r) => (arrive = r)) : new Response(null, { status: 204 }));
-    const refresh = app.api.restore();
-    await vi.waitFor(() => expect(refreshes()).toHaveLength(1));
-    await app.api.logout();
-    arrive(session(2));
-    expect(await refresh).toEqual({ kind: 'unreachable' });
-    expect(saved.size).toBe(0);
-    // The token of that late answer is not left valid on the server either.
-    expect(calls.filter((c) => c.path === '/auth/logout').map((c) => c.body.refreshToken)).toEqual(['r1', 'r2']);
-  });
-
-  it('never shows it to another account', async () => {
-    const app = await openAsAna();
-    answer = () => session(3, leo);
-    await app.api.login({ email: '', password: '' });
-    expect(await app.api.keptUser()).toEqual(leo);
-    expect(await app.readKeptList('u2')).toBeNull();
-    expect(saved.has('keptList')).toBe(false);
-    await app.keepList('u1', kept);
-    expect(saved.has('keptList')).toBe(false);
-  });
-
-  it('ignores it when a version that does not know it changed the token', async () => {
-    const app = await openAsAna();
-    saved.set('refreshToken', 'other');
-    expect(await app.api.keptUser()).toBeNull();
-  });
-});
-
-describe('another tab', () => {
-  /** A refresh in flight in this tab, and the function that answers it. */
-  async function refreshInFlight() {
-    const app = await openAsAna();
-    await app.api.keptUser();
-    const told = { expired: vi.fn(), restored: vi.fn() };
-    app.setSessionListener(told);
-    const ends: ((r: Response) => void)[] = [];
-    answer = (path) => (path === '/auth/refresh' ? new Promise((r) => ends.push(r)) : new Response(null, { status: 204 }));
-    const refresh = app.api.restore();
-    await vi.waitFor(() => expect(ends).toHaveLength(1));
-    return { app, told, refresh, ends };
-  }
-
-  it('signs out for good: the refresh in flight here does not undo it', async () => {
-    const { told, refresh, ends } = await refreshInFlight();
-    await (await open()).api.logout();
-    ends[0](session(2));
-    expect(await refresh).toEqual({ kind: 'none' });
-    expect(saved.size).toBe(0);
-    expect(told.expired).toHaveBeenCalled();
-    expect(calls.filter((c) => c.path === '/auth/logout').map((c) => c.body.refreshToken)).toEqual(['r1', 'r2']);
-  });
-
-  it('signs in with another account: that session stays, and requests of the first one are not sent', async () => {
-    const { app, told, refresh, ends } = await refreshInFlight();
-    const pending = app.api.deleteItem('i1').catch((e) => e.code);
-    const other = await open();
-    await other.keepUser({ user: leo, accessToken: 'x', refreshToken: 'r9' });
-    saved.set('refreshToken', 'r9');
-    ends[0](session(2));
-    await vi.waitFor(() => expect(ends).toHaveLength(2));
-    expect(refreshes()[1].body.refreshToken).toBe('r9');
-    ends[1](session(10, leo));
-    expect(await refresh).toMatchObject({ kind: 'restored', session: { user: leo } });
-    expect(told.restored).toHaveBeenCalledWith(leo);
-    expect(await pending).toBe('account_changed');
-    expect(calls.some((c) => c.path.startsWith('/items'))).toBe(false);
-    expect(saved.get('refreshToken')).toBe('r10');
-  });
-
-  it('uses the token it rotated instead of signing out', async () => {
-    const app = await openAsAna();
-    answer = (_path, body) => {
-      if (body.refreshToken !== 'r1') return session(3);
-      saved.set('refreshToken', 'r2');
-      return reply(401, { error: 'invalid_token' });
-    };
-    expect(await app.api.restore()).toMatchObject({ kind: 'restored' });
-    expect(refreshes().map((c) => c.body.refreshToken)).toEqual(['r1', 'r2']);
-    expect(saved.get('refreshToken')).toBe('r3');
-  });
-});
-
-describe('full storage', () => {
-  it('drops the kept list instead of leaving an old one', async () => {
-    const app = await openAsAna();
-    full = (k) => k === 'keptList';
-    await app.keepList('u1', { ...kept, items: [{ id: 'i', name: 'Pan', quantity: 1, checked: false, product: null }] });
-    expect(saved.has('keptList')).toBe(false);
-  });
-
-  it('makes room for the session', async () => {
-    const app = await openAsAna();
-    full = () => saved.has('keptList');
-    answer = () => session(2);
-    expect(await app.api.restore()).toMatchObject({ kind: 'restored' });
-    expect(saved.get('refreshToken')).toBe('r2');
+    refreshes = [];
+    const endless = api.refresh();
+    for (let i = 0; i < 5; i++) {
+      await pass(0);
+      saved.set(TOKEN, `n${i}`);
+      if (i % 2) refreshes.at(-1)!.reject();
+      else refreshes.at(-1)!.reply('void');
+    }
+    expect(await endless).toEqual({ kind: 'unreachable' });
+    expect(refreshes).toHaveLength(5);
+    expect(saved.get(TOKEN)).toBe('n4');
   });
 });

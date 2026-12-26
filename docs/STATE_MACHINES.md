@@ -22,6 +22,7 @@ union of states, a pure transition function, and tests. Rules:
 | Resource (one request) | `loading`, `ready`, `reloading`, `failed` | `lib/machines/resource.ts` + `lib/use-resource.ts`, used by the Categorías and recipe screens | `resource.test.ts` |
 | Recipe save | `editing` → `saving` → `saved` / `failed(offline\|gone\|rejected\|photo\|photoRejected)` → `saving` (the two photo failures leave the recipe saved) | `lib/machines/recipe-form.ts`, used by `app/receta/editar.tsx` | `recipe-form.test.ts` |
 | Lists load, and items of the active list | `loading` → (`kept` ⇄ `stale` →) `ready` / `failed` (a later poll failure keeps `ready`) | `lib/machines/list-load.ts`, used by `lib/list-store.tsx`, `app/(tabs)/index.tsx`, `ui/stale-notice.tsx` | `list-load.test.ts` |
+| Polling (active list, all lists) | `waiting` → `loading` → `overdue`; `hidden` while the page or app is in the background | `lib/machines/polling.ts` + `lib/poller.ts`, used by `lib/list-store.tsx` | `polling.test.ts`, `poller.test.ts` |
 | Changes to the lists | `waiting` → `open` → `closed` (signed out or another account) | `lib/machines/edit-queue.ts`, used by `lib/list-store.tsx` | `edit-queue.test.ts` |
 | Lista dialog | `none` / `deleteList` / `bulk(restore\|clear)` (one at a time) | `ListDialog` in `app/(tabs)/index.tsx` | — |
 | Sending reviewed ingredients | `idle` → `sending` → `sent` / `failed` → `sending` (same batch id while the content is the same) | `lib/machines/review.ts`, used by `ui/ingredient-review.tsx` | `review.test.ts` |
@@ -37,27 +38,28 @@ restoring ──RESTORED──▶ signedIn ──SIGNED_OUT / EXPIRED──▶ s
     │  └──NO_SESSION──────────────────────────────────────▶ signedOut
     ├──KEPT──▶ resumed ──RESTORED──▶ signedIn      resumed ──NO_SESSION / EXPIRED / SIGNED_OUT──▶ signedOut
     └──UNREACHABLE──▶ unreachable ──RETRY──▶ restoring
-                          ├──SIGNED_OUT──▶ signedOut        ("Entrar con otra cuenta")
-                          └──RESTORED / EXPIRED──▶ signedIn / signedOut   (a late answer)
+                          ├──RESTORED / NO_SESSION──▶ signedIn / signedOut   (a late answer)
+                          └──SIGNED_OUT──▶ signedOut        ("Entrar con otra cuenta")
 ```
 `api.restore()` returns `{kind: 'restored' | 'none' | 'unreachable'}`. Only a 4xx from
 `/auth/refresh` (other than 408/429) means "none" and deletes the saved token; network errors, 5xx,
 408 and 429 mean "unreachable" and keep it. Mid-session, `authed()` refreshes on a 401 and only
-dispatches `EXPIRED` when the server rejects the refresh. If the saved token changed while the
-refresh was in flight (another tab rotated it), `restore()` retries once with the new one, and it
-only ever deletes the token that was rejected.
+dispatches `EXPIRED` when the server rejects the refresh.
+
+There is one refresh in flight for everyone, and it outlives its callers: after 20 s without an answer,
+reads and the app start get `unreachable` while changes keep waiting, and the late answer is saved and
+moves the session on by itself, because the server has usually rotated the token by then. It is
+cancelled only after 150 s of a working connection, checked against `/health`; time offline or asleep
+does not count. If another tab saves a different token meanwhile, that one is used instead (up to 5
+tokens), and if it signs out the answer is dropped. Only the token that was rejected is ever deleted.
 
 ### Opening with what the device kept (web)
 The web app does not wait for the network to show the list: `lib/kept.ts` keeps the last user and the
 last list the server sent (`keptUser`, `keptList` in localStorage), and the app opens with them while it
 asks the server. Native keeps nothing (SecureStore is for small values) and starts from the server.
 - **Session.** `resumed` has a user the server has not confirmed yet. Every request asks for the
-  confirmation first, all sharing one refresh, so being offline leaves it in `resumed` and the next
-  poll tries again. Reads wait 15 s for the refresh and then fail, but the refresh goes on and a
-  late answer still counts, whatever the screen says by then. Changes wait for it to end, so they are
-  never undone for being slow: the old token stops working 60 s after it was rotated. No other refresh
-  starts meanwhile. If another tab saves a newer token meanwhile, that one is
-  used (3 tokens at most). After 90 s the connection is taken for dead.
+  confirmation first, so being offline leaves it in `resumed` and the next poll tries again. While
+  changes wait the items are not polled, so a poll of its own asks for it, also with the app hidden.
 - **Privacy.** The kept user is saved with the refresh token of the same session and only read with
   that token; the list is only read by that user. Both are erased on sign out, when the server rejects
   the session and when another account signs in. A refresh or a list answered after signing out, here

@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
+import { AppState } from 'react-native';
 import { useToast } from '@/ui/toast';
 import { api, ApiError, type ListItem, type ListSummary, type ProductHit } from './api';
 import { useAuth } from './auth';
@@ -6,10 +7,12 @@ import { ACTIVE_KEY, keepList, readKeptList } from './kept';
 import { createEditQueue } from './machines/edit-queue';
 import { snapshot } from './machines/kept';
 import { isKnown, listLoadReducer, type ListLoad } from './machines/list-load';
+import { createPoller } from './poller';
 import { storage } from './storage';
 
 const POLL_ITEMS_MS = 4000;
 const POLL_LISTS_MS = 20000;
+const CONFIRM_SESSION_MS = 4000;
 
 interface ListStore {
   /** The user's lists: see machines/list-load.ts. */
@@ -52,7 +55,7 @@ let tmpCounter = 0;
  * Shared state for the active shopping list, used by both the Lista and Buscar tabs.
  * Every change is applied locally first (instant UI), then sent to the API through a
  * serial queue so requests never reorder. Polling keeps it in sync with other members,
- * but poll results are ignored while local changes are still in flight.
+ * but only from a request that began with no local change in flight and saw none begin.
  */
 export function ListStoreProvider({ children }: { children: ReactNode }) {
   const toast = useToast();
@@ -94,38 +97,47 @@ export function ListStoreProvider({ children }: { children: ReactNode }) {
   }, [session, queue]);
   useEffect(() => () => queue.close(), [queue]);
   const seq = useRef(0);
+  /** Lists created or deleted here: an answer asked for before one of them is stale. */
+  const listChanges = useRef(0);
   const realIds = useRef(new Map<string, string>());
   const rid = (id: string) => realIds.current.get(id) ?? id;
 
-  const loadItems = useCallback(async () => {
+  const loadItems = useCallback(async (signal: AbortSignal) => {
     const listId = activeRef.current;
-    if (!listId) return;
+    // A read sent next to a change may miss it; the queue refreshes when it empties.
+    if (!listId || queue.pending() > 0) return false;
     const startSeq = seq.current;
-    const detail = await api.list(listId).catch((e) => {
-      // Gone (404): not a failure, the next load of the lists picks another one.
-      const gone = e instanceof ApiError && e.status === 404;
-      if (!gone && activeRef.current === listId) dispatchItems({ type: 'FAILED' });
+    const detail = await api.list(listId, signal).catch((e) => {
+      // Gone: not a failure, the next load of the lists picks another one.
+      if (e instanceof ApiError && e.status === 404) return null;
       throw e;
     });
     // Drop stale responses: a local change happened meanwhile, or the user switched lists.
-    if (queue.pending() > 0 || seq.current !== startSeq || activeRef.current !== listId) return;
+    if (!detail || signal.aborted || queue.pending() > 0) return;
+    if (seq.current !== startSeq || activeRef.current !== listId) return;
     setItems(detail.items);
     dispatchItems({ type: 'LOADED' });
-    server.current.detail = detail;
     outdated.current = false;
+    // Unchanged (304) is the same object: already kept.
+    if (server.current.detail === detail) return;
+    server.current.detail = detail;
     keep();
   }, [keep, queue]);
+  const itemsPoll = useMemo(
+    () => createPoller(loadItems, POLL_ITEMS_MS, () => dispatchItems({ type: 'FAILED' })),
+    [loadItems],
+  );
 
   onDrained.current = () => {
     left.current.clear();
     outdated.current = true;
-    loadItems().catch(() => {});
+    itemsPoll.refresh();
   };
 
   const activate = useCallback(
     (id: string) => {
       // Already on screen, maybe with changes on their way: just refresh it.
-      if (id === activeRef.current) return void loadItems().catch(() => {});
+      if (id === activeRef.current) return itemsPoll.refresh();
       if (activeRef.current && queue.pending() > 0) {
         left.current.set(activeRef.current, { items: itemsRef.current, known: isKnown(itemsStatusRef.current) });
       }
@@ -140,28 +152,31 @@ export function ListStoreProvider({ children }: { children: ReactNode }) {
       dispatchItems({ type: 'RESET' });
       if (last?.known) dispatchItems({ type: 'KEPT' });
       storage.set(ACTIVE_KEY, id).catch(() => {});
-      loadItems().catch(() => {});
+      itemsPoll.refresh();
     },
-    [loadItems, queue],
+    [itemsPoll, queue],
   );
 
   const showLists = useCallback(
     (all: ListSummary[]) => {
       setLists(all);
+      if (server.current.lists === all) return;
       server.current.lists = all;
       keep();
     },
     [keep],
   );
 
-  const loadLists = useCallback(async () => {
-    let all = await api.lists();
+  const loadLists = useCallback(async (signal?: AbortSignal) => {
+    const startChanges = listChanges.current;
+    let all = await api.lists(signal);
     if (all.length === 0) {
       // First run: give the user a list to start with.
       const [home] = await api.households();
       if (home) await api.createList(home.id, 'Mi compra');
-      all = await api.lists();
+      all = await api.lists(signal);
     }
+    if (signal?.aborted || listChanges.current !== startChanges) return;
     showLists(all);
     if (!activeRef.current || !all.some((l) => l.id === activeRef.current)) {
       const saved = await storage.get(ACTIVE_KEY);
@@ -170,29 +185,51 @@ export function ListStoreProvider({ children }: { children: ReactNode }) {
     }
     dispatchLists({ type: 'LOADED' });
   }, [activate, showLists]);
+  const listsPoll = useMemo(
+    () => createPoller(loadLists, POLL_LISTS_MS, () => dispatchLists({ type: 'FAILED' })),
+    [loadLists],
+  );
 
-  const loadListsOrFail = useCallback(() => loadLists().catch(() => dispatchLists({ type: 'FAILED' })), [loadLists]);
-
-  const loadAll = useCallback(() => {
-    loadListsOrFail();
-    loadItems().catch(() => {});
-  }, [loadListsOrFail, loadItems]);
+  // The items are not asked for while changes wait, so with an unconfirmed session nobody would ask
+  // for the confirmation the changes wait for. This does, also with the app hidden.
+  const sessionPoll = useMemo(
+    () =>
+      createPoller(
+        async () => {
+          if ((await api.restore()).kind === 'unreachable') throw new ApiError('network_error', 0);
+        },
+        CONFIRM_SESSION_MS,
+        () => {
+          dispatchLists({ type: 'FAILED' });
+          dispatchItems({ type: 'FAILED' });
+        },
+      ),
+    [],
+  );
+  const holding = session === 'resumed' && held > 0;
+  useEffect(() => (holding ? sessionPoll.start(false) : undefined), [holding, sessionPoll]);
 
   const retryLoad = useCallback(() => {
     dispatchLists({ type: 'RETRY' });
     dispatchItems({ type: 'RETRY' });
-    loadAll();
-  }, [loadAll]);
+    listsPoll.refresh();
+    itemsPoll.refresh();
+    if (holding) sessionPoll.refresh();
+  }, [listsPoll, itemsPoll, sessionPoll, holding]);
 
-  // Back online: the items are asked for every few seconds and confirm the session, but the lists
-  // would wait for their own, slower turn.
+  // The session was confirmed after a failure: go on at once instead of at the next poll.
   useEffect(() => {
-    if (session === 'signedIn' && (status === 'stale' || status === 'failed')) loadListsOrFail();
-  }, [session, status, loadListsOrFail]);
+    if (session !== 'signedIn' || (status !== 'stale' && status !== 'failed')) return;
+    listsPoll.refresh();
+    itemsPoll.refresh();
+  }, [session, status, listsPoll, itemsPoll]);
 
   // Show what the device kept, then ask the server: in this order, so the copy never covers its answer.
   useEffect(() => {
+    let stop: (() => void) | undefined;
+    let unmounted = false;
     readKeptList(userId).then((opened) => {
+      if (unmounted) return;
       if (opened) {
         server.current = { lists: opened.kept.lists, detail: { id: opened.kept.listId, items: opened.kept.items } };
         activeRef.current = opened.activeId;
@@ -204,18 +241,28 @@ export function ListStoreProvider({ children }: { children: ReactNode }) {
           dispatchItems({ type: 'KEPT' });
         }
       }
-      loadAll();
+      stop = startPolls();
     });
-  }, [userId, loadAll]);
-
-  useEffect(() => {
-    const a = setInterval(() => loadItems().catch(() => {}), POLL_ITEMS_MS);
-    const b = setInterval(loadListsOrFail, POLL_LISTS_MS);
-    return () => {
-      clearInterval(a);
-      clearInterval(b);
+    const startPolls = () => {
+      const polls = [listsPoll, itemsPoll];
+      // "inactive" (iOS: a call, the app switcher) still shows the app.
+      let hidden = AppState.currentState === 'background';
+      const stops = polls.map((p) => p.start(hidden));
+      const app = AppState.addEventListener('change', (next) => {
+        if ((next === 'background') === hidden) return;
+        hidden = !hidden;
+        polls.forEach((p) => p.setHidden(hidden));
+      });
+      return () => {
+        app.remove();
+        stops.forEach((s) => s());
+      };
     };
-  }, [loadListsOrFail, loadItems]);
+    return () => {
+      unmounted = true;
+      stop?.();
+    };
+  }, [userId, listsPoll, itemsPoll]);
 
   const enqueue = useCallback(
     (op: () => Promise<unknown>) => {
@@ -316,6 +363,7 @@ export function ListStoreProvider({ children }: { children: ReactNode }) {
       const householdId = current?.householdId ?? (await api.households())[0]?.id;
       if (!householdId) return;
       const { id } = await api.createList(householdId, name);
+      listChanges.current++;
       showLists(await api.lists());
       activate(id);
     },
@@ -327,6 +375,7 @@ export function ListStoreProvider({ children }: { children: ReactNode }) {
       if (!canActOnAll()) return;
       const name = lists.find((l) => l.id === id)?.name ?? 'La lista';
       await api.deleteList(id);
+      listChanges.current++;
       // If it was the active one, loadLists picks another (or creates "Mi compra" if none is left).
       if (activeRef.current === id) activeRef.current = null;
       await loadLists();

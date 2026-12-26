@@ -24,7 +24,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     setSessionListener({
-      // A refresh the server rejected (mid-session): back to login.
+      // Every refresh ends here, also one whose callers gave up long ago.
       expired: () => dispatch({ type: 'EXPIRED' }),
       restored: (user) => dispatch({ type: 'RESTORED', user }),
     });
